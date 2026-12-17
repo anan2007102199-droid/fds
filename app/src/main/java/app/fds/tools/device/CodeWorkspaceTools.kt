@@ -357,7 +357,19 @@ class CodeExecTool(private val context: Context) : Tool {
         for (name in order) {
             val f = CodeWorkspace.resolve(context, name)
             if (!f.isFile) throw ToolException(ErrorCodes.TARGET_NOT_FOUND, "工作区里没有 $name，先用 code.write 写好，或用 code.ls 看看有哪些")
-            val text = f.readText()
+            val remaining = 2 * 1024 * 1024 - sb.length
+            if (remaining <= 0 || f.length() > remaining) throw ToolException(ErrorCodes.EXECUTION_FAILED, "JS 脚本和库合计过大")
+            val text = f.inputStream().bufferedReader().use { reader ->
+                val chars = CharArray(8192)
+                buildString {
+                    while (true) {
+                        val count = reader.read(chars)
+                        if (count < 0) break
+                        if (length + count > remaining) throw ToolException(ErrorCodes.EXECUTION_FAILED, "JS 脚本和库合计过大")
+                        append(chars, 0, count)
+                    }
+                }
+            }
             starts.add(line to CodeWorkspace.rel(context, f))
             sb.append(text)
             if (!text.endsWith("\n")) sb.append('\n')

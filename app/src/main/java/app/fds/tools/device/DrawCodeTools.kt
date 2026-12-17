@@ -331,30 +331,39 @@ internal object JsSandbox {
         val main = Handler(Looper.getMainLooper())
         val future = CompletableFuture<String?>()
         val holder = arrayOfNulls<WebView>(1)
-        val script = "(function(){var out=[];" +
-            "var con={log:function(){out.push(Array.prototype.slice.call(arguments).map(function(a){try{return typeof a==='object'?JSON.stringify(a):String(a)}catch(e){return String(a)}}).join(' '))}};" +
+        val started = java.util.concurrent.atomic.AtomicBoolean(false)
+        val cap = maxOut.coerceIn(1, 65536)
+        val script = "(function(){var out=[],remaining=$cap;" +
+            "var con={log:function(){if(remaining<=0)return;var line=Array.prototype.slice.call(arguments).map(function(a){try{return typeof a==='object'?JSON.stringify(a):String(a)}catch(e){return String(a)}}).join(' ').slice(0,remaining);remaining-=line.length+1;out.push(line)}};" +
             "con.error=con.log;con.warn=con.log;con.info=con.log;" +
             "try{var f=new Function('console','input'," + JSONObject.quote(code) + ");var r=f(con," + (if (input == null) "undefined" else JSONObject.quote(input)) + ");" +
             "return JSON.stringify({ok:true,out:out,result:(r===undefined?null:(typeof r==='object'?JSON.stringify(r):String(r)))});}" +
             "catch(e){return JSON.stringify({ok:false,out:out,error:String(e),stack:String((e&&e.stack)||'')});}})()"
         main.post {
             try {
+                if (future.isDone) return@post
                 val wv = WebView(app)
                 holder[0] = wv
                 wv.settings.javaScriptEnabled = true
                 wv.settings.blockNetworkLoads = true
                 wv.settings.allowFileAccess = false
                 wv.settings.allowContentAccess = false
+                wv.settings.domStorageEnabled = false
+                wv.settings.javaScriptCanOpenWindowsAutomatically = false
+                wv.settings.setGeolocationEnabled(false)
                 wv.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?) = true
+
                     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
                         if (request?.url?.scheme == "about" || request?.url?.scheme == "data") null
                         else WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
                     override fun onPageFinished(view: WebView?, url: String?) {
+                        if (future.isDone || !started.compareAndSet(false, true)) return
                         view?.evaluateJavascript(script) { r -> future.complete(r) }
                     }
                 }
-                wv.loadDataWithBaseURL(null, "<html><body></body></html>", "text/html", "utf-8", null)
+                wv.loadDataWithBaseURL(null, "<html><head><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; script-src 'unsafe-eval'; form-action 'none'; base-uri 'none'\"></head><body></body></html>", "text/html", "utf-8", null)
             } catch (e: Throwable) {
                 future.complete(null)
             }
@@ -364,6 +373,7 @@ internal object JsSandbox {
         } catch (e: Exception) {
             null
         } finally {
+            future.cancel(false)
             main.post {
                 try { holder[0]?.destroy() } catch (e: Throwable) { }
             }

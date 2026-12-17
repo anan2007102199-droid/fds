@@ -25,6 +25,12 @@ cases = [
     ("os.link('a','hard')", {}, False),
     ("open('Download/bad','w')", {}, False),
     ("open('a','w').close()", None, True),
+    ("os.link('a','hard')", None, False),
+    ("os.symlink('a','sym')", None, False),
+    ("os.listdir('..')", None, False),
+    ("os.unlink('a',dir_fd=os.open('.',os.O_RDONLY))", None, False),
+    ("os.open('a',os.O_TRUNC|os.O_WRONLY,dir_fd=os.open('.',os.O_RDONLY))", None, False),
+    ("print('x'*20000)", None, True),
 ]
 
 if len(sys.argv) == 1:
@@ -54,3 +60,6 @@ assert result["ok"] == ok and seen == (expected or {}), (src, result, seen)
 if not ok:
     assert "PermissionError" in result["error"], result
     assert (root/"a").read_text() == "old" and (root/"blocked").read_text() == "stay"
+
+if src.startswith("print("):
+    assert 4000 < len(result["output"]) < 4100

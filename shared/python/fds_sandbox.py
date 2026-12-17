@@ -123,11 +123,13 @@ def run(ws, main, bridge=None, undo=None):
     if bridge is not None:
         _install_fds(bridge)
     ws = os.path.realpath(ws)
+    if os.path.isabs(main) or not _under(os.path.realpath(os.path.join(ws, main)), ws):
+        return json.dumps({"ok": False, "error": "PermissionError: 脚本不在工作区内", "output": ""})
     read_ok = []
     for p in list(sys.path):
         if p and os.path.exists(p):
             read_ok.append(os.path.realpath(p))
-    read_ok += ["/dev/urandom", "/dev/null", "/proc/self", "/system", "/apex", "/etc", "/usr/share"]
+    read_ok += ["/dev/urandom", "/dev/null", "/system", "/apex", "/etc", "/usr/share"]
     # 1.8.19：第三方库（Pillow 等）的 .so 和代码被 Chaquopy 解压在 App 私有目录和安装目录里，之前没放行，导致 PIL 用不了。
     app_files = os.path.dirname(ws)
     # 1.9.14：用户装了「Python 加料包」时，库在 files/pylib
@@ -187,13 +189,13 @@ def run(ws, main, bridge=None, undo=None):
         if not undo.beforeWrite(rel):
             raise PermissionError("撤回备份未完成，已阻止修改：" + rel)
 
-    if undo is not None:
+    if hasattr(os, "open"):
         # CPython 的 open 审计事件不带 dir_fd，不能把相对路径误算到 cwd 下。
         raw_open = os.open
 
         def guarded_open(path, flags, mode=0o777, *, dir_fd=None):
             writing = flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND)
-            if writing and dir_fd is not None and not os.path.isabs(path):
+            if dir_fd is not None:
                 deny("相对目录描述符打开", path)
             return raw_open(path, flags, mode, dir_fd=dir_fd)
 
@@ -223,9 +225,16 @@ def run(ws, main, bridge=None, undo=None):
                         deny_phone(rp)
                     if not _under(rp, ws):
                         deny("修改文件", os.fsdecode(a))
+            if event in ("os.symlink", "os.link"):
+                deny("创建文件别名", event)
+            if event in ("os.remove", "os.rmdir", "os.rename", "os.replace", "os.mkdir", "os.chmod", "os.chown", "os.utime", "os.truncate"):
+                if isinstance(args[0], int):
+                    deny("通过描述符修改", event)
+                if event != "os.truncate" and args[-1] not in (-1, None):
+                    deny("通过目录描述符修改", event)
+                if event in ("os.rename", "os.replace") and args[-2] not in (-1, None):
+                    deny("通过目录描述符修改", event)
             if undo is not None:
-                if event in ("os.symlink", "os.link"):
-                    deny("创建文件别名", event)
                 if event in ("os.remove", "os.rename", "os.replace", "os.truncate"):
                     count = 2 if event in ("os.rename", "os.replace") else 1
                     if event != "os.truncate" and any(fd not in (-1, None) for fd in args[count:]):
@@ -237,7 +246,12 @@ def run(ws, main, bridge=None, undo=None):
                         before(path)
         elif event == "import" and args and isinstance(args[0], str) and _java_name(args[0]):
             deny("调用 Android/Java 接口", args[0])
-        elif event in _NET:
+        elif event in ("os.listdir", "os.scandir", "os.chdir"):
+            target = args[0] if args and args[0] is not None else "."
+            if isinstance(target, int) or not readable(os.path.realpath(os.fsdecode(target))):
+                deny("访问目录", target)
+        elif event in _NET or event.startswith("socket.") or event in ("os.putenv", "os.unsetenv", "os.startfile"):
+
             deny("联网", event)
         elif event.startswith(("subprocess.", "ctypes.", "os.exec", "os.fork", "os.posix_spawn",
                                "os.spawn", "os.system", "os.kill", "os.forkpty")):
@@ -246,7 +260,16 @@ def run(ws, main, bridge=None, undo=None):
     # 1.9.193：AI 写的代码不能碰 Java 桥（from java import jclass 能直接改 FDS 的权限开关、读内部数据，等于自我授权）。
     # 运行期间把已加载的 java / com.chaquo 模块暂时拿走，重新 import 会被上面的钩子拦下；跑完再放回去。
     hidden_java = {k: sys.modules.pop(k) for k in [k for k in sys.modules if _java_name(k)]}
-    buf = io.StringIO()
+    class Output(io.StringIO):
+        def write(self, text):
+            remaining = 4001 - self.tell()
+            if remaining > 0:
+                super().write(text[:remaining])
+            return len(text)
+        def writelines(self, lines):
+            for line in lines:
+                self.write(line)
+    buf = Output()
     old = (sys.stdout, sys.stderr, sys.stdin, os.getcwd())
     sys.stdout = sys.stderr = buf
     sys.stdin = io.StringIO("")
