@@ -85,7 +85,7 @@ fun RelayCard(startOpen: Boolean = false) {
                 app.fds.TitleInfo(
                     "AI 连接" + (if (on) "（开）" else "（关）"),
                     "给这台手机一个入口地址。把地址加到任何支持“自定义连接器 / MCP”的 AI 里（比如 Claude），它就能用 FDS 的工具操作你的手机：读屏、点击、打开应用、文件、网页等。\n" +
-                        "只看不动的操作直接做；会改东西的操作第一次在手机上问你；付款、密码、银行类永远碰不了。地址等于钥匙，别发给别人。"
+                        "外部连接不会继承本机完全控制。请核对每次授权的内容。地址等于钥匙，别发给别人。"
                 )
                 if (on) Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -122,10 +122,7 @@ fun RelayCard(startOpen: Boolean = false) {
                 Text(mcp, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { copy(mcp) }) { Text("复制地址") }
-                    OutlinedButton(onClick = {
-                        useUrl(RelayLogic.entryUrl(RelayLogic.newSecret()), on)
-                        hint = "换好了。旧地址已经不能用，记得在 AI 里换成新地址"
-                    }) { Text("换一个") }
+
                 }
                 Text(
                     "怎么加：\n" +
@@ -137,6 +134,37 @@ fun RelayCard(startOpen: Boolean = false) {
             }
             if (RelayService.lastAction.isNotEmpty()) Text("最近一次：" + RelayService.lastAction, style = MaterialTheme.typography.bodySmall)
             var alwaysRaw by remember { mutableStateOf(prefs.getString(RelayLogic.KEY_ALWAYS, "") ?: "") }
+            var resetFailed by remember { mutableStateOf(false) }
+            var confirmReset by remember { mutableStateOf(false) }
+            if (resetFailed || url.isNotBlank() || on || alwaysRaw.isNotEmpty()) {
+                OutlinedButton(onClick = { confirmReset = true }) { Text("断开并重置入口") }
+            }
+            if (confirmReset) androidx.compose.material3.AlertDialog(
+                onDismissRequest = { confirmReset = false },
+                title = { Text("断开所有外部连接并清除授权？") },
+                text = { Text("排队请求将失效，已执行的操作无法撤回。重置后保持关闭。" +
+                    if (RelayLogic.isV2(url)) "请另外在中转站撤销旧凭证。" else "重新连接需要更新 AI 里的地址。") },
+                dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("取消") } },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmReset = false
+                        val result = RelayService.resetSecret(context)
+                        resetFailed = result == RelayService.ResetResult.FAILED
+                        on = false
+                        url = if (result == RelayService.ResetResult.ROTATED)
+                            prefs.getString(RelayService.KEY_URL, "").orEmpty() else ""
+                        custom = url
+                        deviceToken = ""
+                        showAdvanced = false
+                        alwaysRaw = prefs.getString(RelayLogic.KEY_ALWAYS, "").orEmpty()
+                        hint = when (result) {
+                            RelayService.ResetResult.ROTATED -> "已重置并关闭。请在 AI 里更新地址，再手动开启。"
+                            RelayService.ResetResult.DISCONNECTED -> "本机已断开。使用 V2 时请在中转站撤销旧凭证。"
+                            RelayService.ResetResult.FAILED -> "重置未完成，请勿重新连接。请核对中转站凭证并重试。"
+                        }
+                    }) { Text("断开并重置") }
+                }
+            )
             val alwaysList = RelayLogic.alwaysSet(alwaysRaw)
             if (alwaysList.isNotEmpty()) {
                 Text("已“总是允许”的操作：" + alwaysList.sorted().joinToString("、"), style = MaterialTheme.typography.bodySmall)

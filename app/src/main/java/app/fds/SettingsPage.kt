@@ -167,7 +167,7 @@ internal fun SettingsPage(
         Entry(I.Lock, "钥匙钱包", remember(showWallet) { "有 " + KeyWallet.load(context).size + " 把钥匙 · 切换、查余额、添加" }) { showWallet = true },
         Entry(I.Star, "模型与接入方式", remember(showWallet) { try { currentAiLabel(context, (context.applicationContext as FdsApp).core) } catch (e: Throwable) { "" } }) { onOpen("model") },
         // 公测版关闭外部连接（只是入口，执行层由安全内核封锁）
-        *(if (BuildConfig.FDS_PUBLIC_BETA) emptyArray<Entry>() else arrayOf(Entry(I.Send, "外部 AI 连接", remember { app.fds.relay.relaySummary(context) }) { onOpen("relay") })),
+        Entry(I.Send, "外部 AI 连接", remember { app.fds.relay.relaySummary(context) }) { onOpen("relay") },
         Entry(I.Person, "AI 团队", remember { teamLabel(context) }) { onOpen("team") },
         Entry(I.Edit, "记忆", "人设、铁律、AI 记下的事") { onOpen("memory") }
     ), "余额不足、钥匙失效、想换一家 AI，都在这里")
