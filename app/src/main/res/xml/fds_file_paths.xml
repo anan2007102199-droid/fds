@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-path name="ext" path="." />
+    <external-files-path name="dl" path="Download/" />
+    <cache-path name="updates" path="updates/" />
+    <files-path name="projects" path="projects/" />
+    <files-path name="userfiles" path="userfiles/" />
+    <files-path name="models" path="models/" />
+</paths>

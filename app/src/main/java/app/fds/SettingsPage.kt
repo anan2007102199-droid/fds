@@ -1,0 +1,322 @@
+package app.fds
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Create
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.List
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MailOutline
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import app.fds.core.ai.Providers
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.rotate
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import app.fds.tools.screen.FdsAccessibilityService
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** “设置”页（从 MainActivity 的 HomeScreen 拆出来）。打开别的页面、清空记忆、悬浮球和语音这些还是主界面来做。 */
+@Composable
+internal fun SettingsPage(
+    a11yOn: Boolean, overlayGranted: Boolean, refreshTick: Int, ballOn: Boolean, voiceOn: Boolean,
+    memoryCount: () -> Int, onOpen: (String) -> Unit, onClearMemory: () -> Unit,
+    onCompanion: (Boolean) -> Unit, onBall: (Boolean) -> Unit, onVoice: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("fds_prefs", Context.MODE_PRIVATE) }
+    var showBench by remember { mutableStateOf(false) }
+    var showPrivacy by remember { mutableStateOf(false) }
+    // 右上角小齿轮：进「设置」（以前叫工具箱，名字有歧义也难找）
+    PageHeader("我的", "AI 与钥匙、构建、隐私、帮助", "idle") {
+        androidx.compose.material3.FilledTonalIconButton(onClick = { onOpen("toolbox") }, modifier = Modifier.size(48.dp)) {
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Settings, contentDescription = "设置")
+        }
+    }
+    // 需要你处理的事排最前：结果不明的文件操作、没开的关键权限（都没有就不显示）
+    UnresolvedFileOpsSection()
+    if (!a11yOn || !overlayGranted) androidx.compose.material3.Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("还有权限没开", style = MaterialTheme.typography.titleSmall)
+            if (!a11yOn) Text("· 读屏幕（无障碍服务）：AI 看不到也点不了屏幕", style = MaterialTheme.typography.bodySmall)
+            if (!overlayGranted) Text("· 悬浮窗：AI 不能在后台干活", style = MaterialTheme.typography.bodySmall)
+            Text("在本页最下面「系统状态」里开启", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    val I = androidx.compose.material.icons.Icons.Outlined
+    var askClear by remember { mutableStateOf(false) }
+    val memCount = remember(askClear) { memoryCount() }
+    // 1.9.81：最重要的设置放最上面——AI 动你东西时怎么兜底
+    var showUndo by remember { mutableStateOf(false) }
+    // 1.9.92：换 AI、换钥匙（API Key）是最常找的设置，以前只能点工作台顶上的小字进去，没人找得到
+    var showWallet by remember { mutableStateOf(false) }
+    // 1.9.110：fds.open 直达钱包 / 撤回
+    val navSub = FdsNav.sub.value
+    androidx.compose.runtime.LaunchedEffect(navSub) {
+        when (navSub) {
+            "wallet" -> { showWallet = true; FdsNav.sub.value = null }
+            "undo" -> { showUndo = true; FdsNav.sub.value = null }
+        }
+    }
+    // 1.9.156：AI 做出来的文件放到显眼的地方（以前藏在工具箱里，找不到）
+    var showFiles by remember { mutableStateOf(false) }
+    var showEdit by remember { mutableStateOf(false) }
+    var showOpt by remember { mutableStateOf(false) }
+    var showMods by remember { mutableStateOf(false) }
+    var showStorage by remember { mutableStateOf(false) }
+    EntryGroup("文件与数据", listOf(
+        Entry(I.List, "AI 做的文件", remember(showFiles) {
+            val my = try { java.io.File(context.filesDir, "userfiles").listFiles()?.count { it.isFile } ?: 0 } catch (e: Throwable) { 0 }
+            val ws = try { workspaceFiles(java.io.File(context.filesDir, "code_ws")).size } catch (e: Throwable) { 0 }
+            "我的文件 " + my + " 个 · 工作区 " + ws + " 个 · 打开、分享、存到下载"
+        }) { showFiles = true },
+        Entry(I.Edit, "直接改手机文件", "不复制到工作区，改前看差异，随时撤回") { showEdit = true },
+        Entry(I.Refresh, "撤回改动与备份", remember(showUndo) {
+            val n = try { UndoLog.load(context).count { !it.undone } } catch (e: Throwable) { 0 }
+            val lim = UndoLog.LIMIT_CHOICES.firstOrNull { it.first == UndoLog.limitMb(context) }?.second ?: "自动"
+            "$n 条可撤回 · 备份上限：$lim"
+        }) { showUndo = true },
+        Entry(I.Build, "存储占用与上限", "看 FDS 各部分占了多少、一键清理、自己定上限") { showStorage = true }
+    ), "AI 存的清单、表格、代码都在这里")
+    PopPanel(visible = showFiles, onDismiss = { showFiles = false }) { MyFilesPanel() }
+    PopPanel(visible = showEdit, onDismiss = { showEdit = false }) { PhoneEditPanel() }
+    PopPanel(visible = showMods, onDismiss = { showMods = false }) { ModulesPanel() }
+    PopPanel(visible = showOpt, onDismiss = { showOpt = false }) { OptionalFeaturesPanel { id, on -> if (id == "companion") onCompanion(on) } }
+    // 1.9.165：存储与数据——占了多少、在哪、上限多少，都由用户看和定
+    PopPanel(visible = showStorage, onDismiss = { showStorage = false }) { StorageCard() }
+    EntryGroup("AI 模型", listOf(
+        Entry(I.Lock, "钥匙钱包", remember(showWallet) { "有 " + KeyWallet.load(context).size + " 把钥匙 · 切换、查余额、添加" }) { showWallet = true },
+        Entry(I.Star, "模型与接入方式", remember(showWallet) { try { currentAiLabel(context, (context.applicationContext as FdsApp).core) } catch (e: Throwable) { "" } }) { onOpen("model") },
+        // 公测版关闭外部连接（只是入口，执行层由安全内核封锁）
+        *(if (BuildConfig.FDS_PUBLIC_BETA) emptyArray<Entry>() else arrayOf(Entry(I.Send, "外部 AI 连接", remember { app.fds.relay.relaySummary(context) }) { onOpen("relay") })),
+        Entry(I.Person, "AI 团队", remember { teamLabel(context) }) { onOpen("team") },
+        Entry(I.Edit, "记忆", "人设、铁律、AI 记下的事") { onOpen("memory") }
+    ), "余额不足、钥匙失效、想换一家 AI，都在这里")
+    PopPanel(visible = showWallet, onDismiss = { showWallet = false }) { KeyWalletPanel() }
+    PopPanel(visible = showUndo, onDismiss = { showUndo = false }) { UndoPanel() }
+    // 1.9.97：原来行动页「更多」里的入口，按用途归到这里
+    EntryGroup("构建", listOf(
+        Entry(I.PlayArrow, "工作流", remember { app.fds.Workflows.load(context).size.let { if (it == 0) "把常做的事存成模板" else "$it 个模板" } }) { onOpen("wf") },
+        Entry(I.Create, "我的工具", "AI 为你制作的小工具") { onOpen("webtools") },
+        Entry(I.Share, "GitHub", remember { if (app.fds.core.ai.KeyVault(context).hasKey(app.fds.tools.dev.GitHub.SLOT)) "已连接" else "未连接" }) { onOpen("gh") },
+        Entry(I.Add, "无电脑构建应用", "新建仓库，由 GitHub 云端编译") { onOpen("starter") },
+        // 公测版关闭代码执行：不显示编程环境入口
+        *(if (BuildConfig.FDS_PUBLIC_BETA) emptyArray<Entry>() else arrayOf(Entry(I.Build, "编程环境与开发模式", "代码检查、Python 扩展包，开发模式开关") { onOpen("env") }))
+    ), "让 AI 做出能留下来的东西")
+    EntryGroup("手机与权限", listOf(
+        Entry(I.Lock, "高级权限", "Shizuku / Root") { onOpen("shizuku") },
+        Entry(I.Build, "模块", "给 FDS 加新本事：自己做或装别人做的") { showMods = true }
+    ), "AI 在这台手机上能做什么")
+    EntryGroup("隐私与安全", listOf(
+        Entry(I.Lock, "隐私", "敏感词、聊天走云端还是本地") { showPrivacy = true },
+        Entry(I.Lock, "本地安全控制中心（实验）", "设备身份、实验授权与紧急停止") {
+            context.startActivity(android.content.Intent(context, app.fds.relay.LocalSecurityActivity::class.java))
+        },
+        Entry(I.Person, "账号、安全与备份", remember { if (app.fds.account.CloudAccount.loggedIn(context)) "已登录 · 锁屏、导出和恢复" else "恢复码账号 · 锁屏、导出和恢复" }) { onOpen("account") }
+    ), "你的数据都在这台手机上")
+    PrivacyPanel(showPrivacy) { showPrivacy = false }
+    if (askClear) AlertDialog(
+        onDismissRequest = { askClear = false },
+        title = { Text("清空记忆？") },
+        text = { Text("长期记忆全部存在这台手机上，换 AI 公司也不会丢。清空会忘掉近期对话、所有往事和 AI 记下的关于你的事，不能恢复。你自己写的铁律会保留。") },
+        confirmButton = { TextButton(onClick = {
+            onClearMemory(); askClear = false
+        }) { Text("清空") } },
+        dismissButton = { TextButton(onClick = { askClear = false }) { Text("取消") } }
+    )
+    var showCaps by remember { mutableStateOf(false) }
+    var showCheck by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(navSub) {
+        when (navSub) {
+            "selfcheck" -> { showCheck = true; FdsNav.sub.value = null }
+            "caps" -> { showCaps = true; FdsNav.sub.value = null }
+        }
+    }
+    EntryGroup("帮助", listOf(
+        Entry(I.Info, "FDS 能做什么", "能做、不做、还在预览的，如实写明") { showCaps = true },
+        Entry(I.Build, "一键自检", "AI 钥匙、读屏、文件、撤回、安全闸是否正常") { showCheck = true },
+        Entry(I.PlayArrow, "新手引导", "") { onOpen("onboarding") },
+        Entry(I.List, "日志", "AI 每一步做了什么") { onOpen("log") },
+        Entry(I.Info, "关于", "版本、分享 FDS、反馈问题") { onOpen("about") },
+        Entry(I.Info, "能力测试", remember { Bench.lastLine(context) }) { onOpen("bench") }
+    ))
+    PopPanel(visible = showBench, onDismiss = { showBench = false }) { BenchPanel() }
+    PopPanel(visible = showCaps, onDismiss = { showCaps = false }) { CapabilityPanel() }
+    PopPanel(visible = showCheck, onDismiss = { showCheck = false }) { SelfCheckPanel() }
+    LookPicker()
+    FdsCard {
+        UpdateCard()
+        TextButton(onClick = { onOpen("notes") }) { Text("更新公告（看每个版本改了什么）") }
+    }
+    FdsCard {
+        Text("常用", style = MaterialTheme.typography.titleMedium)
+        // 1.9.193：陪伴移出常用设置，只在「可选功能」里开关；之后整个做成可下载模块
+        SwitchRow("悬浮球（在别的应用里也能叫${PersonaStore.shown}）", ballOn) { onBall(it) }
+        if (ballOn) SwitchRow("长按${PersonaStore.shown}说话（语音输入）", voiceOn) { onVoice(it) }
+    }
+    var more by remember { mutableStateOf(false) }
+    Text(if (more) "▴ 收起更多设置" else "▾ 更多设置（Hugging Face 令牌、任务限制、动画、系统状态、清空记忆）", style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { more = !more }.padding(vertical = 6.dp))
+    if (!more) return
+    // 1.9.83：AI 自己去用 Hugging Face 上的免费工具时，有令牌额度更多。令牌只存在本机加密保险箱，AI 看不到
+    FdsCard {
+        val vault = remember { app.fds.core.ai.KeyVault(context) }
+        var hasHf by remember { mutableStateOf(vault.hasKey(app.fds.tools.ext.WebCallTool.HF_SLOT)) }
+        var hfText by remember { mutableStateOf("") }
+        TitleHint("Hugging Face 令牌（可选）", "AI 会自己去 Hugging Face 找免费的开源工具（3D、去背景、放大……）。不填也能用，填了免费额度更多。令牌只加密存在这台手机上，AI 看不到，只在访问 Hugging Face 时带上。")
+        if (hasHf) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("已保存", style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = { vault.clear(app.fds.tools.ext.WebCallTool.HF_SLOT); hasHf = false }) { Text("清除") }
+        } else {
+            androidx.compose.material3.OutlinedTextField(value = hfText, onValueChange = { hfText = it.trim() }, label = { Text("hf_ 开头的令牌") }, singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+            TextButton(enabled = hfText.startsWith("hf_"), onClick = { vault.save(hfText, app.fds.tools.ext.WebCallTool.HF_SLOT); hfText = ""; hasHf = true }) { Text("保存") }
+        }
+    }
+    EntryGroup("不常用", listOf(
+        Entry(I.Delete, "清空记忆", "本机记着 $memCount 条") { askClear = true }
+    ))
+    var maxStepsText by remember { mutableStateOf(prefs.getInt("max_steps", 0).toString()) }
+    var maxMinText by remember { mutableStateOf(prefs.getInt("max_minutes", 0).toString()) }
+    FdsCard {
+        TitleHint("任务限制", "默认不限制：AI 想做多久、做多少步都行，直到做完或你点${PersonaStore.shown}停止。想控制费用的话，可以在这里设上限；0 表示不限制。步数越多越费 token。")
+        androidx.compose.material3.OutlinedTextField(
+            value = maxStepsText,
+            onValueChange = { v ->
+                val d = v.filter { it.isDigit() }.take(4)
+                maxStepsText = d
+                prefs.edit().putInt("max_steps", d.toIntOrNull() ?: 0).apply()
+            },
+            label = { Text("每个任务最多执行多少步（0 = 不限制）") },
+            singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth()
+        )
+        androidx.compose.material3.OutlinedTextField(
+            value = maxMinText,
+            onValueChange = { v ->
+                val d = v.filter { it.isDigit() }.take(4)
+                maxMinText = d
+                prefs.edit().putInt("max_minutes", d.toIntOrNull() ?: 0).apply()
+            },
+            label = { Text("每个任务最长运行多少分钟（0 = 不限制）") },
+            singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+    FdsCard {
+    // ---- 外观细节 ----
+    Text("外观细节", style = MaterialTheme.typography.titleMedium)
+    SwitchRow("背景慢慢动（圆弧、星星、菱形轻轻变化；关掉更省电）", Backdrop.motion.value) { Backdrop.set(context, it) }
+    var avatarOn by remember { mutableStateOf(prefs.getBoolean(Avatar.KEY, true)) }
+    SwitchRow("界面里显示${PersonaStore.shown}（页面顶上的小头像和问候）", avatarOn) {
+    avatarOn = it
+    prefs.edit().putBoolean(Avatar.KEY, it).apply()
+    }
+
+
+    }
+    SectionTitle("系统状态")
+    FdsCard {
+    val a11yBroken = remember(refreshTick, a11yOn) { !a11yOn && app.fds.tools.screen.A11yHealth.state(context) == app.fds.tools.screen.A11yHealth.BROKEN }
+    Text("读屏幕（无障碍服务）：" + if (a11yOn) "已开启" else if (a11yBroken) "出故障了（关掉再打开就好）" else "未开启")
+    if (!a11yOn) {
+    if (!a11yBroken) Text("开启后，系统可能提示“受限制的设置”，需先到 设置 → 应用 → FDS → 右上角⋮ → 允许受限制的设置。")
+    TextButton(onClick = {
+    app.fds.tools.screen.A11yHealth.openSettings(context)
+    }) { Text(if (a11yBroken) "去关掉再打开" else "去开启") }
+    }
+    Text("后台运行权限（悬浮窗）：" + if (overlayGranted) "已授予" else "未授予")
+    if (!overlayGranted) {
+    TextButton(onClick = {
+    context.startActivity(
+        Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:" + context.packageName)
+        )
+    )
+    }) { Text("去授予") }
+    }
+
+    }
+}
