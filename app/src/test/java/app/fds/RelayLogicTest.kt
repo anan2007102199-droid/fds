@@ -83,20 +83,20 @@ class RelayLogicTest {
     }
 
     @Test
-    fun alwaysAllowIsRememberedButNeverForRiskyTools() {
-        var raw = RelayLogic.addAlways("", "screen.tap")
-        raw = RelayLogic.addAlways(raw, "code.edit")
-        raw = RelayLogic.addAlways(raw, "screen.tap")
-        assertEquals(setOf("screen.tap", "code.edit"), RelayLogic.alwaysSet(raw))
-        // 跑代码这类每次都问，就算存进来也不算
-        assertEquals(raw, RelayLogic.addAlways(raw, "code.exec"))
-        assertTrue("code.exec" !in RelayLogic.alwaysSet(raw + ",code.exec"))
+    fun legacyGrantsCannotAuthorizeActions() {
+        for (id in listOf("screen.tap", "code.edit", "code.exec")) {
+            assertEquals(RelayLogic.Ask.EACH, RelayLogic.askMode(id, false, false, false, false))
+        }
     }
 
-    @org.junit.Test fun alwaysAllowExpiresAfterOneDay() {
-        val raw = RelayLogic.addAlways("", "screen.tap", now = 1_000L)
-        org.junit.Assert.assertEquals(setOf("screen.tap"), RelayLogic.alwaysSet(raw, now = 1_000L + 3600_000))
-        org.junit.Assert.assertEquals(emptySet<String>(), RelayLogic.alwaysSet(raw, now = 1_000L + RelayLogic.ALWAYS_TTL_MS + 1))
-        org.junit.Assert.assertEquals(emptySet<String>(), RelayLogic.alwaysSet("screen.tap"))
+    @org.junit.Test fun newConnectionStartsWithoutReadGrant() {
+        val session = app.fds.relay.LegacyRelaySession()
+        try {
+            val mode = RelayLogic.askMode("screen.read", true, true, false, false)
+            assertTrue(session.needsApproval(mode, "screen.read"))
+            session.remember("screen.read") {}
+            org.junit.Assert.assertFalse(session.needsApproval(mode, "screen.read"))
+            assertTrue(session.needsApproval(mode, "screen.elements"))
+        } finally { session.revoke() }
     }
 }

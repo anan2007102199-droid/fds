@@ -17,7 +17,7 @@ class RelayResetDeviceTest {
         check(!p.getBoolean(RelayService.KEY_ON, false))
         try {
             check(p.edit().putString(RelayService.KEY_URL, old)
-                .putString(RelayLogic.KEY_ALWAYS, RelayLogic.addAlways("", "screen.tap"))
+                .putString(RelayLogic.KEY_ALWAYS, "screen.tap@123456789")
                 .putBoolean(RelayService.KEY_ON, true).commit())
             var result: RelayService.ResetResult? = null
             instrument.runOnMainSync { result = RelayService.resetSecret(context) }

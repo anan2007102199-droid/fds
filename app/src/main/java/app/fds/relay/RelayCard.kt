@@ -165,14 +165,12 @@ fun RelayCard(startOpen: Boolean = false) {
                     }) { Text("断开并重置") }
                 }
             )
-            val alwaysList = RelayLogic.alwaysSet(alwaysRaw)
-            if (alwaysList.isNotEmpty()) {
-                Text("已“总是允许”的操作：" + alwaysList.sorted().joinToString("、"), style = MaterialTheme.typography.bodySmall)
+            if (alwaysRaw.isNotEmpty()) {
                 TextButton(onClick = {
                     prefs.edit().remove(RelayLogic.KEY_ALWAYS).apply()
                     alwaysRaw = ""
-                    hint = "都收回了，下次会重新问你"
-                }) { Text("全部收回") }
+                    hint = "旧授权记录已清除"
+                }) { Text("清除已失效的旧版授权记录") }
             }
             Text("要求：已开无障碍（读屏/点击）和悬浮窗（弹确认框）。", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
