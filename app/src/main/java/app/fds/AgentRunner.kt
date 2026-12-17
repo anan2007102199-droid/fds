@@ -349,7 +349,6 @@ class AgentRunner(
 
     private fun startInner0(task: String, onEvent: (String) -> Unit, finish: (String) -> Unit): Boolean = run {
         // 1.9.28：专注台的任务里，跑代码只问一次
-        BenchGrant.active = task.contains("【专注台】")
         true
     } && startInner(
         task.also { if (!running) { currentGoal = it; lastResult = "" }; try { if (!running) { TaskConsole.begin(it); if (!it.startsWith(Checkpoint.RESUME_TAG)) AiTerminal.beginRun() } } catch (e: Exception) { } },

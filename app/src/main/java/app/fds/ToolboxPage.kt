@@ -113,7 +113,6 @@ internal fun ToolboxPage(
     var allowSettings by remember { mutableStateOf(prefs.getBoolean("allow_settings", false)) }
     var allowClipboard by remember { mutableStateOf(prefs.getBoolean("allow_clipboard", false)) }
     var allowNotif by remember { mutableStateOf(prefs.getBoolean("allow_notif", false)) }
-    var trustTaps by remember { mutableStateOf(prefs.getBoolean("trust_taps", false)) }
     var humanTouch by remember { mutableStateOf(prefs.getBoolean("human_touch", true)) }
     var workGlow by remember { mutableStateOf(prefs.getBoolean(WorkingGlow.KEY, true)) }
     var showAdvanced by remember { mutableStateOf(false) }
@@ -167,7 +166,7 @@ internal fun ToolboxPage(
                 Tiers.CHAT -> "现在：只聊天，AI 不碰手机。"
                 Tiers.DAILY -> "现在：日常助手，能看屏幕、点击、打字、调设置、读剪贴板和通知；不碰文件；可以联网查资料查资料、不放桌面特效。"
                 Tiers.FULL -> "现在：全能，在日常助手基础上加文件管理（部分文件夹）、联网查资料、桌面特效。"
-                Tiers.ALL -> "现在：完全控制，权限同“全能”，但日常动作不再逐个弹窗确认；付款、删除、输入密码等仍然由你来。"
+                Tiers.ALL -> "现在：完全控制，权限同“全能”，仅返回和滚动可跳过动作确认。点击、输入和外传仍逐次确认。"
                 else -> "现在：自定义（下面每项自己调）。"
             },
             style = MaterialTheme.typography.bodySmall
@@ -179,7 +178,7 @@ internal fun ToolboxPage(
             title = { Text("开启「完全控制」？") },
             text = {
                 Text(
-                    "会放开：看屏幕、点击、打字、调系统设置、剪贴板、通知、文件管理、联网、桌面特效，并且日常动作不再逐个弹窗确认。\n\n" +
+                    "会放开：看屏幕、点击、打字、调系统设置、剪贴板、通知、文件管理、联网、桌面特效，仅返回和滚动可跳过动作确认。\n\n" +
                         "不会变：AI 不替你输入密码；付款、发送由你按；银行和支付页拦截；删除文件进回收站；系统核心文件和输入法等受保护；" +
                         "含“删除/支付”等字样的动作、root 命令、卸载应用仍然会先问你。\n\n" +
                         "Root 和 Shizuku 仍在高级权限页单独开。随时可以在这里改回别的档。"
@@ -370,10 +369,6 @@ internal fun ToolboxPage(
     exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)) + androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(200))
     ) {
     Column {
-    SwitchRow("点击不再询问（付款、转账、删除、卸载等高危操作仍会询问）", trustTaps) {
-    trustTaps = it
-    prefs.edit().putBoolean("trust_taps", it).apply()
-    }
     SwitchRow("拟人点击滑动（落点、速度有随机误差，像真人手指）", humanTouch) {
     humanTouch = it
     prefs.edit().putBoolean("human_touch", it).apply()

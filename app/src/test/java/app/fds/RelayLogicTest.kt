@@ -76,8 +76,8 @@ class RelayLogicTest {
         assertEquals("down", (m.args["direction"] as JsonPrimitive).content)
         assertNotNull(RelayLogic.map("fds_call", buildJsonObject { }) { null }.error)
         assertEquals(RelayLogic.Ask.SESSION, RelayLogic.askMode("screen.read", true, true, false, false))
-        assertEquals(RelayLogic.Ask.AUTO, RelayLogic.askMode("fs.list", true, true, false, false))
-        assertEquals(RelayLogic.Ask.SESSION, RelayLogic.askMode("screen.tap", false, false, false, false))
+        assertEquals(RelayLogic.Ask.EACH, RelayLogic.askMode("fs.list", true, true, false, false))
+        assertEquals(RelayLogic.Ask.EACH, RelayLogic.askMode("screen.tap", false, false, false, false))
         assertEquals(RelayLogic.Ask.EACH, RelayLogic.askMode("code.run", true, true, false, false))
         assertEquals(RelayLogic.Ask.EACH, RelayLogic.askMode("screen.tap", false, false, false, true))
     }

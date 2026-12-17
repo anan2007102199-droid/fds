@@ -341,7 +341,6 @@ fun HomeScreen(
     var showShizuku by remember { mutableStateOf(false) }
     // 1.9.97：弹窗入口提到外层，「我的」「记录」页也能打开（以前只在行动页的「更多」里）
     var conn by remember { mutableStateOf("") }
-    var trustTaps by remember { mutableStateOf(prefs.getBoolean("trust_taps", false)) }
     var logText by remember { mutableStateOf("") }
     var lastTask by remember { mutableStateOf(runner.currentGoal) }
     var goal by remember { mutableStateOf("") }

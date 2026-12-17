@@ -407,27 +407,21 @@ class RelayService : Service() {
         }
         val mode = RelayLogic.askMode(
             mapped.toolId, d.readOnly, d.risk == RiskLevel.LOW,
-            d.approval == ApprovalMode.ALWAYS, app.approver.risky(summary)
+            d.approval == ApprovalMode.ALWAYS, false
         )
-        val prefs = getSharedPreferences("fds_prefs", Context.MODE_PRIVATE)
-        val always = RelayLogic.alwaysSet(prefs.getString(RelayLogic.KEY_ALWAYS, ""))
-        // Remote callers never inherit the local full-control setting or TrustGate.
-        val needAsk = lease.needsApproval(mode, mapped.toolId, always)
+        val needAsk = lease.needsApproval(mode, mapped.toolId)
         if (needAsk) {
             if (!lease.live()) return false to "连接已失效"
             setStatus("等你确认：$summary")
             progress("approval")
-            val c = app.approver.askRelay("外部 AI 想：$summary", mode == RelayLogic.Ask.SESSION)
+            val c = app.approver.askRelay("外部 AI · ${mapped.toolId}\n$summary", mode == RelayLogic.Ask.SESSION)
             if (!lease.live()) return false to "连接已失效"
             if (c == 0) {
                 setStatus("已连上（上一步被你拒绝）")
                 log("你拒绝了：$summary")
                 return false to "用户在手机上拒绝了这个操作（或 60 秒没回应）。请停下来问用户，不要换个方法重试。"
             }
-            if (c >= 2 && mode == RelayLogic.Ask.SESSION) lease.remember(mapped.toolId) {
-                if (c == 3) prefs.edit().putString(RelayLogic.KEY_ALWAYS,
-                    RelayLogic.addAlways(prefs.getString(RelayLogic.KEY_ALWAYS, ""), mapped.toolId)).apply()
-            }
+            if (c == 2 && mode == RelayLogic.Ask.SESSION) lease.remember(mapped.toolId) {}
             waitPopupGone()
         }
         if (!lease.live()) return false to "连接已失效"

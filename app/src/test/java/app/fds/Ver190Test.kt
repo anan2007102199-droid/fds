@@ -15,6 +15,6 @@ class Ver190Test {
         assertEquals("有重叠", ExtModels.answer("{\"choices\":[{\"message\":{\"content\":\"有重叠\"}}]}"))
         assertTrue(ExtModels.answer("{\"error\":{\"message\":\"bad key\"}}").contains("bad key"))
         assertTrue(ExtModels.answer("oops").startsWith("看图模型返回"))
-        assertTrue(WS_GRANTABLE.contains("vision.look"))
+        assertTrue(app.fds.core.policy.ToolConsent.each("vision.look"))
     }
 }

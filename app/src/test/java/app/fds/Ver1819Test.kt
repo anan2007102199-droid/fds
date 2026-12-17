@@ -31,6 +31,6 @@ class Ver1819Test {
     fun failTextHasError() {
         val t = CodeWorkspace.failText("NameError: x", "a.py 第 3 行", "print(x)", "step1\n")
         assertTrue(t.contains("NameError") && t.contains("第 3 行") && t.contains("step1"))
-        assertTrue(WS_GRANTABLE.contains("code.exec") && !WS_GRANTABLE.contains("fs.delete"))
+        assertTrue(app.fds.core.policy.ToolConsent.each("code.exec") && app.fds.core.policy.ToolConsent.each("fs.delete"))
     }
 }

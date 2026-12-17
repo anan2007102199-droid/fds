@@ -221,7 +221,7 @@ object FocusBench {
         endRound(c)
     }
 
-    fun clear(c: Context) { root(c).deleteRecursively(); root(c); prefs(c).edit().remove("packs").apply(); BenchGrant.granted.clear() }
+    fun clear(c: Context) { root(c).deleteRecursively(); root(c); prefs(c).edit().remove("packs").apply() }
 
     fun prompt(c: Context, msg: String): String {
         // 1.9.27：文件多时只给概况（以前把几百个文件名全塞进去，每次问 AI 都多发十几万字）

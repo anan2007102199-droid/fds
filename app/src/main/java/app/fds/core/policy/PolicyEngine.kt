@@ -40,6 +40,9 @@ class PolicyEngine(private val capabilities: CapabilityChecker) {
                     (if (why.isEmpty()) "" else "。" + why.joinToString(" "))
             )
         }
+        if (ToolConsent.each(descriptor.id)) {
+            return PolicyDecision.RequireApproval("per-call consent")
+        }
         if (descriptor.approval == ApprovalMode.ALWAYS) {
             return PolicyDecision.RequireApproval("tool always requires approval")
         }

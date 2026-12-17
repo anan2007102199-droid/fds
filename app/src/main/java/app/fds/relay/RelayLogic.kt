@@ -112,30 +112,12 @@ object RelayLogic {
     /** 你选了“总是允许这一类”的工具（存在手机上，重连、重启都还在；在“AI 连接”里可以收回）。 */
     const val KEY_ALWAYS = "relay_always"
 
-    /** 1.9.203：外部 AI 的「总是允许」24 小时后自动失效。存成 工具@时间；以前没带时间的一律算过期。 */
-    const val ALWAYS_TTL_MS = 24L * 3600 * 1000
-
-    private fun alwaysMap(raw: String?, now: Long): Map<String, Long> =
-        (raw ?: "").split(',').mapNotNull { e ->
-            val id = e.substringBefore('@').trim()
-            val at = e.substringAfter('@', "").trim().toLongOrNull() ?: return@mapNotNull null
-            if (id.isEmpty() || id in ALWAYS_ASK || now - at !in 0..ALWAYS_TTL_MS) null else id to at
-        }.toMap()
-
-    fun alwaysSet(raw: String?, now: Long = System.currentTimeMillis()): Set<String> = alwaysMap(raw, now).keys
-
-    fun addAlways(raw: String?, toolId: String, now: Long = System.currentTimeMillis()): String =
-        if (toolId in ALWAYS_ASK) (raw ?: "")
-        else (alwaysMap(raw, now) + (toolId to now)).toSortedMap().entries.joinToString(",") { it.key + "@" + it.value }
-
-    /** 1.9.203：外部 AI 读你的屏幕、剪贴板、通讯录、日历，虽然不改东西，也要你先点允许（每次连接问一次）。 */
-    val PRIVATE_READS = setOf("screen.read", "vision.look", "vision.detect", "clipboard.read", "contacts.find", "calendar.query", "screen.screenshot")
-
+    // No persistent authorizations. Unknown tools and aliases default to one approval per call.
+    private val connectionReads = setOf("screen.read", "screen.elements")
     fun askMode(toolId: String, readOnly: Boolean, lowRisk: Boolean, needsApproval: Boolean, risky: Boolean): Ask = when {
-        toolId in ALWAYS_ASK || risky -> Ask.EACH
-        toolId in PRIVATE_READS -> Ask.SESSION
-        readOnly && lowRisk && !needsApproval -> Ask.AUTO
-        else -> Ask.SESSION
+        risky || needsApproval || !readOnly || !lowRisk -> Ask.EACH
+        toolId in connectionReads -> Ask.SESSION
+        else -> Ask.EACH
     }
 
     /** 中转站一次最多等手机 110 秒：会等很久的工具（如 gh.runs 的 wait_seconds）压到 80 秒内，多看几次就行。 */

@@ -17,6 +17,6 @@ class Ver196Test {
         assertNotNull(ExtMore.genParse("{\"error\":{\"message\":\"no money\"}}").third)
         assertEquals("1024x1024", ExtMore.size("big"))
         assertEquals("768x1024", ExtMore.size("768x1024"))
-        assertTrue(WS_GRANTABLE.contains("image.gen"))
+        assertTrue(app.fds.core.policy.ToolConsent.each("image.gen"))
     }
 }

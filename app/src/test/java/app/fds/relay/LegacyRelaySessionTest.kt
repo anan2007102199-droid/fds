@@ -43,11 +43,11 @@ class LegacyRelaySessionTest {
         val id = "code.exec"
         try {
             a.remember(id) {}
-            assertTrue(a.needsApproval(RelayLogic.Ask.EACH, id, setOf(id)))
-            assertFalse(a.needsApproval(RelayLogic.Ask.SESSION, id, emptySet()))
+            assertTrue(a.needsApproval(RelayLogic.Ask.EACH, id))
+            assertFalse(a.needsApproval(RelayLogic.Ask.SESSION, id))
             a.revoke()
-            assertTrue(a.needsApproval(RelayLogic.Ask.AUTO, id, emptySet()))
-            assertTrue(b.needsApproval(RelayLogic.Ask.SESSION, id, emptySet()))
+            assertTrue(a.needsApproval(RelayLogic.Ask.AUTO, id))
+            assertTrue(b.needsApproval(RelayLogic.Ask.SESSION, id))
         } finally { a.revoke(); b.revoke() }
     }
 }

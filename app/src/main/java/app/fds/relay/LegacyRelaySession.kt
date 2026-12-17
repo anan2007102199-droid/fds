@@ -16,9 +16,9 @@ internal class LegacyRelaySession {
         if (open) queue.execute { if (live()) action() }
     }
 
-    @Synchronized fun needsApproval(mode: RelayLogic.Ask, id: String, always: Set<String>): Boolean =
+    @Synchronized fun needsApproval(mode: RelayLogic.Ask, id: String): Boolean =
         !open || mode == RelayLogic.Ask.EACH ||
-            (mode == RelayLogic.Ask.SESSION && id !in grants && id !in always)
+            (mode == RelayLogic.Ask.SESSION && id !in grants)
 
     /** For nonblocking publication only. Never hold this lock across approval or tool execution. */
     @Synchronized fun publish(action: () -> Unit): Boolean {
