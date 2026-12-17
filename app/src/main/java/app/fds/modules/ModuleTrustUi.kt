@@ -42,7 +42,7 @@ interface ModuleTrust {
     }
 
     companion object {
-        val current: ModuleTrust get() = Off
+        val current: ModuleTrust get() = if (ModuleHost.initialized) ModuleHost else Off
     }
 }
 

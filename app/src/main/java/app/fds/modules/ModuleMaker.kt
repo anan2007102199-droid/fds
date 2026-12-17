@@ -45,6 +45,6 @@ interface ModuleMaker {
     }
 
     companion object {
-        val current: ModuleMaker get() = Off
+        val current: ModuleMaker get() = if (ModuleHost.initialized) ModuleHost else Off
     }
 }

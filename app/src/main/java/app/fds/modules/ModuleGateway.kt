@@ -52,6 +52,6 @@ interface ModuleGateway {
 
     companion object {
         // No mutable service locator, test switch, downloader or installation path.
-        val current: ModuleGateway get() = Off
+        val current: ModuleGateway get() = if (ModuleHost.initialized) ModuleHost else Off
     }
 }

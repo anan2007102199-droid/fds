@@ -69,6 +69,19 @@ fun ModulesV2Section(gw: ModuleGateway = ModuleGateway.current) {
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) ModuleHost.importFile(ctx,uri) { msg = it } }
+    var exportRef by remember { mutableStateOf<ModuleGateway.Ref?>(null) }
+    val save = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val ref = exportRef
+        exportRef = null
+        if (uri != null && ref != null) ModuleHost.export(ctx,ref,uri) { msg = it }
+    }
+    OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text("导入已签名的资料模块") }
+    Text("导入前请先核对并添加签名者。待安装包保留十分钟。", style = MaterialTheme.typography.bodySmall)
     if (snap.items.isEmpty()) Text("还没有模块。", style = MaterialTheme.typography.bodySmall)
     for (it in snap.items) Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier.fillMaxWidth()) {
@@ -90,6 +103,40 @@ fun ModulesV2Section(gw: ModuleGateway = ModuleGateway.current) {
                 if (add.isNotEmpty()) Text("更新后新增权限：" + add.joinToString("、"), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error)
                 if (gone.isNotEmpty()) Text("更新后不再申请：" + gone.joinToString("、"), style = MaterialTheme.typography.bodySmall)
+            }
+            val row = it
+            val export = row.candidate ?: row.installed
+            if (export != null) {
+                if (row.candidate != null) Text("待安装版本 " + export.ref.versionCode + " · " + export.title)
+                var key by remember(export.keyId) { mutableStateOf("") }
+                TextButton(onClick = { key = runCatching { ModuleHost.publicKey(export.keyId) }.getOrDefault("") }) { Text("显示分享用公钥") }
+                if (key.isNotEmpty()) androidx.compose.foundation.text.selection.SelectionContainer { Text(key) }
+                TextButton(onClick = {
+                    exportRef = export.ref
+                    save.launch(export.ref.id + ".zip")
+                }) { Text("导出版本 " + export.ref.versionCode) }
+            }
+            if (row.status == ModuleGateway.Status.ENABLED && row.installed != null) {
+                var body by remember(snap.revision,row.id) { mutableStateOf("") }
+                var viewing by remember(snap.revision,row.id) { mutableStateOf(false) }
+                TextButton(onClick = { viewing = !viewing }) { Text(if(viewing) "收起" else "查看并选用资料") }
+                if (viewing) {
+                    LaunchedEffect(snap.revision,row.id) {
+                        body = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { ModuleHost.material(row.installed.ref) }.getOrDefault("资料不可用")
+                        }
+                    }
+                    Text("长按选择需要的内容，再粘贴到对话。请勿发送隐私资料。")
+                    var page by remember { mutableIntStateOf(0) }
+                    val pages = remember(body) { body.chunked(3000) }
+                    if (page in pages.indices) {
+                        androidx.compose.foundation.text.selection.SelectionContainer { Text(pages[page]) }
+                        Row {
+                            TextButton(enabled=page>0,onClick={page--}) { Text("上一页") }
+                            TextButton(enabled=page<pages.lastIndex,onClick={page++}) { Text("下一页") }
+                        }
+                    }
+                }
             }
             it.reason?.let { r -> Text(r, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
