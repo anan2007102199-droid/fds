@@ -39,6 +39,8 @@ class RealTaskGrantTest {
     private val app get() = context.applicationContext as FdsApp
     private fun shell(c: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(c)).bufferedReader().use { it.readText() }
 
+    // A read-only program delivers its output to the next model turn, not the final UI.
+    private val delivered = StringBuffer()
     private val previewAtModel = AtomicReference<Boolean?>(null)
     private val marker = "MARK-" + UUID.randomUUID().toString().take(8)
     private val dirA = File(FsGuard.root(), "Download/fds-t19-" + UUID.randomUUID().toString().take(8))
@@ -86,7 +88,14 @@ except Exception as e:
             override fun complete(messages: JsonArray, tools: JsonArray): JsonObject {
                 val handle = requireNotNull(Grants.current)
                 previewAtModel.compareAndSet(null, Grants.store.previewLive(handle))
-                return buildJsonObject { put("role", "assistant"); put("content", program()) }
+                for (item in messages) {
+                    val msg = item as? JsonObject ?: continue
+                    if ((msg["role"] as? JsonPrimitive)?.content !in setOf("user", "tool")) continue
+                    val body = (msg["content"] as? JsonPrimitive)?.content ?: continue
+                    delivered.append(body).append('\n')
+                }
+                val reply = if (delivered.contains("没有改动任何文件。输出")) "预演结束" else program()
+                return buildJsonObject { put("role", "assistant"); put("content", reply) }
             }
         } }
     }
@@ -119,7 +128,7 @@ except Exception as e:
         assertTrue("任务没结束", done.await(150, TimeUnit.SECONDS))
         assertTrue("任务线程没有退出", UpgradeGate.awaitIdle(30000))
         assertEquals("未到达固定模型或实际任务权限错误", expectPreview, previewAtModel.get())
-        return out + "\n" + events
+        return out + "\n" + events + "\n" + delivered
     }
 
     @Test fun t15RunnerCancelReportsStopButCannotReleaseBlockedBackend() {
@@ -253,8 +262,8 @@ except Exception as e:
     @Test fun t19ConsentOnReadsOnlyAllowedFolder() {
         SecureComponent.allowWorker(context, SecureComponent.consentSnapshot())
         val r = runTask(expectPreview = true)
-        assertTrue(r, r.contains("GOT:$marker"))
-        assertTrue(r, r.contains("B-REFUSED"))
+        assertTrue(r, delivered.contains("GOT:$marker"))
+        assertTrue(r, delivered.contains("B-REFUSED"))
         assertFalse(r, r.contains("B-LEAK"))
     }
 
