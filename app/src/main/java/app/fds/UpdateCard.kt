@@ -89,9 +89,7 @@ fun UpdateCard() {
                 2 -> {
                     Text(d.version + " 已下载好，随时可以安装。", style = MaterialTheme.typography.bodyMedium)
                     Button(modifier = Modifier.fillMaxWidth(), onClick = {
-                        if (!Updater.install(context, Updater.apkFile(context, d.version))) {
-                            status = "请先在设置里允许 FDS 安装应用，回来再点“安装”。"
-                        }
+                        Updater.confirmUpdate(context, d.version) { status = it }
                     }) { Text("安装 " + d.version) }
                 }
                 else -> {

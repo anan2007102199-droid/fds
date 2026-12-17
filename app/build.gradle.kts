@@ -60,10 +60,10 @@ android {
         buildConfigField("boolean", "FDS_MIGRATION_BRIDGE", migrationBridge.toString())
         buildConfigField("String", "FDS_WORKER_CERT_SHA256", "\""+productionPin+"\"")
         // 最低版本暂定 Android 10（API 29），Phase 0 兼容性测试后再最终确定
-        minSdk = 29
+        minSdk = 30
         targetSdk = 35
-        versionCode = 479
-        versionName = "1.9.214"
+        versionCode = 480
+        versionName = "1.9.215"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Phones are 64-bit ARM; leaving out the other CPU types keeps the text-recognition library from bloating the APK.
         ndk {

@@ -22,7 +22,7 @@ import app.fds.modules.ModuleTrust.Signer
 import app.fds.modules.ModuleGateway.Result
 import app.fds.modules.ModuleMaker as Maker
 
-internal object ModuleHost : ModuleGateway, ModuleTrust, ModuleMaker {
+internal object ModuleHost : ModuleGateway, ModuleTrust, Maker {
     @Volatile var initialized = false
         private set
     private val ui by lazy { Handler(Looper.getMainLooper()) }

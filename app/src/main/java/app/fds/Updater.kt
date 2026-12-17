@@ -148,22 +148,55 @@ object Updater {
     }
 
     /** 弹系统安装界面。第一次需要先在系统里允许 FDS 安装应用，这时会先跳到设置页，返回 false。 */
-    fun install(c: Context, f: File): Boolean {
-        if (!f.exists()) return false
-        // 桥接版/正式版：禁止经这个通用入口安装或替换两个 FDS 包（按安装包里的真实包名判断，读不出就拒绝）
-        var target = f
-        if (BuildConfig.FDS_WORKER_PRODUCTION) {
-            // 先冻结到 app 私有副本，再对副本做包名检查并只交出副本：检查后原文件被换也影响不到
-            val frozen = File(File(File(c.cacheDir, "updates"), "frozen").also { it.deleteRecursively(); it.mkdirs() }, "pkg.apk")
-            try {
-                UpdateStorage.checkSize(0, f.length())
-                f.inputStream().use { input -> frozen.outputStream().use { UpdateStorage.copy(input, it, 0) } }
-            } catch (e: Exception) { frozen.delete(); return false }
-            val pkg = try { c.packageManager.getPackageArchiveInfo(frozen.path, 0)?.packageName } catch (e: Exception) { null }
-            if (pkg == null || pkg == app.fds.update.PairRelease.HOST || pkg == app.fds.update.PairRelease.WORKER ||
-                pkg.startsWith("app.fds.android")) { frozen.delete(); return false }
-            target = frozen
+    /** Freeze exactly the bytes handed to Android. Never reuse a previous grant URI. */
+    @Synchronized private fun freeze(c: Context, f: File, selfVersion: String?): File {
+        val dir = File(c.cacheDir, "updates/verified")
+        check(dir.mkdirs() || dir.isDirectory)
+        check(dir.canonicalFile == File(c.cacheDir.canonicalFile, "updates/verified"))
+        require(!f.canonicalPath.startsWith(dir.canonicalPath + File.separator))
+        val old = requireNotNull(dir.listFiles())
+        for (previous in old) check(previous.delete())
+        val copy = File.createTempFile("verified-", ".apk", dir)
+        try {
+            UpdateStorage.checkSize(0, f.length())
+            f.inputStream().use { input -> copy.outputStream().use { UpdateStorage.copy(input,it,0) } }
+            val pm = c.packageManager
+            val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            val apk = requireNotNull(pm.getPackageArchiveInfo(copy.path, flags)) { "安装包无法解析" }
+            val cert = requireNotNull(apk.signingInfo?.apkContentsSigners?.singleOrNull())
+            if (selfVersion != null) {
+                check(!BuildConfig.FDS_WORKER_PRODUCTION)
+                val current = pm.getPackageInfo(c.packageName, flags)
+                check(apk.packageName == c.packageName && apk.versionName == selfVersion &&
+                    apk.longVersionCode > current.longVersionCode &&
+                    apk.applicationInfo!!.minSdkVersion <= android.os.Build.VERSION.SDK_INT) { "应用、版本或系统要求不匹配" }
+                check(cert == current.signingInfo?.apkContentsSigners?.singleOrNull()) { "更新签名与本机不一致" }
+                check(apk.applicationInfo!!.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0)
+            } else {
+                check(apk.packageName != c.packageName && !apk.packageName.startsWith("app.fds.android") &&
+                    apk.packageName != app.fds.update.PairRelease.WORKER) { "FDS 更新请走设置页" }
+            }
+            return copy
+        } catch(e: Exception) { copy.delete(); throw e }
+    }
+
+    fun confirmUpdate(c: Context, version: String, done: (String) -> Unit) {
+        if (!c.packageManager.canRequestPackageInstalls()) {
+            requestInstallPermission(c)
+            return done("请允许安装后再试")
         }
+        app.fds.update.SensitiveConfirm.request(c,"安装 FDS 更新",
+            "版本 " + version + "。确认后将验证包名、签名、系统和版本，再交给系统安装。", {
+                val target = freeze(c,apkFile(c,version),version)
+                if (launchInstaller(c,target)) "已交给系统安装" else "无法启动系统安装"
+            }, done)
+    }
+
+    fun install(c: Context, f: File): Boolean = try {
+        launchInstaller(c,freeze(c,f,null))
+    } catch (_:Exception) { false }
+
+    private fun launchInstaller(c:Context, target:File):Boolean {
         if (!c.packageManager.canRequestPackageInstalls()) {
             c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return false
@@ -172,7 +205,7 @@ object Updater {
         val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         // 1.9.116：FDS 在后台时，系统（荣耀等）会悄悄拦下弹出的安装界面；同时发一条通知，点它也能装
-        try { installNotice(c, i, f.name) } catch (e: Throwable) { }
+        try { installNotice(c, i, target.name) } catch (e: Throwable) { }
         try { c.startActivity(i) } catch (e: Exception) { }
         return true
     }
