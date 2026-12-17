@@ -106,7 +106,10 @@ class KernelTest {
     @Test fun normalToolStillRuns() {
         // 确认测试里的假工具本身是能正常执行的（上面的「拦住」不是因为参数不对）
         val tap = T("screen.tap")
-        val r = coord(tap).submit(ToolCall("7", "screen.tap", text("下一步")))
+        val c = coord(tap)
+        assertTrue(c.submit(ToolCall("7", "screen.tap", text("下一步"))) is ToolResult.PendingApproval)
+        assertEquals(0, tap.runs)
+        val r = c.approve("7")
         assertTrue(r is ToolResult.Success)
         assertEquals(1, tap.runs)
     }

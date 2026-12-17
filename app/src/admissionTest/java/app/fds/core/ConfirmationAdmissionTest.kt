@@ -79,7 +79,8 @@ class ConfirmationAdmissionTest {
 
     @Test fun workerRejectsConfirmationThatOpenedAndClosedDuringPreparation() {
         val c = fixture(prepare = { confirm() })
-        denied(c.submit(ToolCall("queued","screen.tap",args)))
+        assertTrue(c.submit(ToolCall("queued","screen.tap",args)) is ToolResult.PendingApproval)
+        denied(c.approve("queued"))
         assertEquals(0,calls.get())
         confirm()
     }
@@ -94,7 +95,8 @@ class ConfirmationAdmissionTest {
                 catch (_: InterruptedException) { }
             }
         })
-        val f = FutureTask { c.submit(ToolCall("running","screen.tap",args)) }
+        assertTrue(c.submit(ToolCall("running","screen.tap",args)) is ToolResult.PendingApproval)
+        val f = FutureTask { c.approve("running") }
         Thread(f).start()
         try {
             assertTrue(entered.await(5,TimeUnit.SECONDS))
@@ -111,7 +113,8 @@ class ConfirmationAdmissionTest {
 
     @Test fun exceptionalExitReleasesInput() {
         val c = fixture(execute = { error("simulated failure") })
-        assertTrue(c.submit(ToolCall("failure","screen.tap",args)) is ToolResult.Failure)
+        assertTrue(c.submit(ToolCall("failure","screen.tap",args)) is ToolResult.PendingApproval)
+        assertTrue(c.approve("failure") is ToolResult.Failure)
         assertEquals(1,calls.get())
         confirm()
     }
