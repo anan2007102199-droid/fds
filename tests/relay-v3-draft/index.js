@@ -431,10 +431,15 @@ export class PhoneHub {
       const id = "c" + Date.now().toString(36) + "-" + ++this.seq;
       const result = await new Promise((resolve) => {
         const timer = setTimeout(() => {
+          const phase = this.pending.get(id)?.phase;
           this.pending.delete(id);
-          resolve({ ok: false, text: "手机超过 " + CALL_TIMEOUT_MS / 1000 + " 秒没回应，操作结果未知，请先核对状态，不要直接重试。" });
+          const last = phase === "approval" ? "手机最后报告正在等你确认" :
+            phase === "running" ? "手机已进入执行阶段，操作可能仍在运行" :
+            phase === "queued" ? "手机已收到请求，最后报告正在排队" : "未收到手机进度";
+          resolve({ ok: false, text: "中转等待超过 " + CALL_TIMEOUT_MS / 1000 + " 秒。" +
+            last + "。操作结果未知，请先核对状态，不要直接重试。" });
         }, CALL_TIMEOUT_MS);
-        this.pending.set(id, { resolve, timer, ws });
+        this.pending.set(id, { resolve, timer, ws, legacy: !auth });
         try {
           ws.send(JSON.stringify(auth ? { type: "call", id, tool, args, auth, resource, gen: (ws.deserializeAttachment() || {}).gen } : { type: "call", id, tool, args }));
         } catch (e) {
@@ -490,6 +495,14 @@ export class PhoneHub {
         a.location = m.location;
         return;
       }
+    }
+    // Advisory only. Progress cannot extend the deadline or settle a call.
+    if (m.type === "progress" && typeof m.id === "string") {
+      const p = this.pending.get(m.id);
+      if (!p?.legacy || p.ws !== ws || !this.ctx.getTags(ws).includes("phone")) return;
+      const phases = ["queued", "approval", "running"];
+      if (phases.indexOf(m.phase) > phases.indexOf(p.phase)) p.phase = m.phase;
+      return;
     }
     if (m.type === "result" && m.id) {
       const p = this.pending.get(m.id);

@@ -181,4 +181,31 @@ class ConfirmationAdmissionTest {
         RemoteCaller.run { denied(c.approve("mine")) }
         assertEquals(0, calls.get())
     }
+
+    @Test fun legacyRelayCannotResumeAfterReset() {
+        var live = true
+        val c = fixture("test.relay", ApprovalMode.ALWAYS)
+        val call = ToolCall("legacy-wait", "test.relay", args)
+        denied(c.submitLegacyRelay(call) { true })
+        assertTrue(RemoteCaller.run { c.submitLegacyRelay(call) { live } } is ToolResult.PendingApproval)
+        live = false
+        denied(c.approve(call.requestId))
+        assertEquals(0, calls.get())
+    }
+
+    @Test fun legacyRelayChecksLeaseAgainAtWorkerAdmission() {
+        val live = java.util.concurrent.atomic.AtomicBoolean(true)
+        val c = fixture("test.relay", prepare = { live.set(false) })
+        val call = ToolCall("legacy-queued", "test.relay", args)
+        denied(RemoteCaller.run { c.submitLegacyRelay(call) { live.get() } })
+        assertEquals(0, calls.get())
+    }
+
+    @Test fun legacyRelayStillRunsAsRemoteAfterApproval() {
+        val c = fixture("test.relay", ApprovalMode.ALWAYS, execute = { check(RemoteCaller.active) })
+        val call = ToolCall("legacy-valid", "test.relay", args)
+        assertTrue(RemoteCaller.run { c.submitLegacyRelay(call) { true } } is ToolResult.PendingApproval)
+        assertTrue(c.approve(call.requestId) is ToolResult.Success)
+        assertEquals(1, calls.get())
+    }
 }

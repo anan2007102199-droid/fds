@@ -130,6 +130,18 @@ class RequestCoordinator(
         return submitInternal(call, null, null)
     }
 
+    // A lifetime check only. Legacy Relay is neither a local proof nor a v3 identity.
+    private class RelayAdmission(val live: () -> Boolean) : () -> Boolean {
+        override fun invoke() = live()
+    }
+
+    internal fun submitLegacyRelay(call: ToolCall, live: () -> Boolean): ToolResult {
+        if (!app.fds.RemoteCaller.active || external.get() != null ||
+            call.requestId.startsWith("relay-v3:") || scopedId(call.requestId))
+            return authorizationDenied(call.requestId)
+        return submitInternal(call, RelayAdmission(live), null)
+    }
+
     /** Local proof adapter only; never expose this ID or callback to an Agent or Relay. */
     internal fun submitScoped(toolId: String, arguments: kotlinx.serialization.json.JsonObject,
                               screenAllowed: ((String) -> Boolean)? = null,
@@ -383,7 +395,7 @@ class RequestCoordinator(
                     if (call.toolId == "fs.write" || call.toolId == "fs.edit") {
                         fileAdmission.set { cancelEpoch == epoch && !app.fds.update.UpgradeGate.closed && authorized(authorization) }
                     }
-                    if (authorization == null) tool.execute(call.arguments)
+                    if (authorization == null || authorization is RelayAdmission) tool.execute(call.arguments)
                     else ScopedResourceContext.withScope(screenAllowed) {
                         val data = tool.execute(call.arguments)
                         if (cancelEpoch != epoch || !authorized(authorization))

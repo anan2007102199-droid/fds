@@ -36,7 +36,6 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.UUID
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -45,6 +44,8 @@ import java.util.concurrent.TimeUnit
  * 读屏/点击/打开应用 + 通用入口 fds_tools / fds_call（FDS 的全部工具）。只读的不弹窗，其他问一次可选“这次连接里不再问”。
  */
 class RelayService : Service() {
+    enum class ResetResult { ROTATED, DISCONNECTED, FAILED }
+
     companion object {
         const val KEY_URL = "relay_url"
         const val KEY_ON = "relay_on"
@@ -59,13 +60,44 @@ class RelayService : Service() {
             ContextCompat.startForegroundService(c, Intent(c, RelayService::class.java))
         }
 
+        @Volatile private var running: RelayService? = null
+
         fun stop(c: Context) {
+            running?.disconnect()
             c.stopService(Intent(c, RelayService::class.java))
+        }
+
+        /** Call from the local UI on the main thread. Always leave the switch OFF.
+         * ROTATED: re-read KEY_URL. DISCONNECTED: provision a new server credential.
+         * FAILED: do not report success or reconnect. No secret in the result. */
+        fun resetSecret(context: Context): ResetResult {
+            check(Looper.myLooper() == Looper.getMainLooper())
+            val c = context.applicationContext
+            running?.disconnect()
+            status = "没开"
+            lastAction = ""
+            runCatching { c.stopService(Intent(c, RelayService::class.java)) }
+            runCatching { (c.getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTE_ID + 1) }
+            return try {
+                val prefs = c.getSharedPreferences("fds_prefs", Context.MODE_PRIVATE)
+                val old = prefs.getString(KEY_URL, null).orEmpty().trim()
+                val fresh = LegacyRelaySession.replacement(old) { RelayLogic.newSecret() }
+                val cleared = !RelayLogic.isV2(old) || runCatching {
+                    app.fds.core.ai.KeyVault(c).forgetRelayDevice(RelayLogic.deviceTokenSlot(old))
+                }.getOrDefault(false)
+                val saved = prefs.edit().putBoolean(KEY_ON, false).remove(RelayLogic.KEY_ALWAYS)
+                    .putString(KEY_URL, fresh).commit()
+                when {
+                    !saved || !cleared -> ResetResult.FAILED
+                    fresh == null -> ResetResult.DISCONNECTED
+                    else -> ResetResult.ROTATED
+                }
+            } catch (_: Exception) { ResetResult.FAILED }
         }
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "fds-relay").also { it.isDaemon = true } }
+    @Volatile private var session: LegacyRelaySession? = null
     private val client = OkHttpClient.Builder()
         .pingInterval(25, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -80,18 +112,30 @@ class RelayService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "AI 连接", NotificationManager.IMPORTANCE_LOW))
         startForeground(NOTE_ID, note("正在连接中转站…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        if (!getSharedPreferences("fds_prefs", MODE_PRIVATE).getBoolean(KEY_ON, false)) {
+            disconnect()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        running = this
         stopped = false
         if (socket == null) connect()
         return START_STICKY
     }
 
-    override fun onDestroy() {
+    @Synchronized private fun disconnect() {
         stopped = true
+        session?.revoke()
+        session = null
         main.removeCallbacksAndMessages(null)
-        try { socket?.close(1000, "off") } catch (e: Exception) { }
+        socket?.cancel()
         socket = null
         status = "没开"
-        worker.shutdownNow()
+    }
+
+    override fun onDestroy() {
+        disconnect()
+        if (running === this) running = null
         super.onDestroy()
     }
 
@@ -138,8 +182,8 @@ class RelayService : Service() {
         try { (application as FdsApp).log.add("【AI 连接】" + s) } catch (e: Exception) { }
     }
 
-    private fun connect() {
-        if (stopped) return
+    @Synchronized private fun connect() {
+        if (stopped || socket != null || !getSharedPreferences("fds_prefs", MODE_PRIVATE).getBoolean(KEY_ON, false)) return
         val url = getSharedPreferences("fds_prefs", Context.MODE_PRIVATE).getString(KEY_URL, "")?.trim().orEmpty()
         val bad = RelayLogic.checkUrl(url)
         if (bad != null) {
@@ -162,36 +206,68 @@ class RelayService : Service() {
             setStatus("连接配置无效")
             return
         }
+        val lease = LegacyRelaySession()
+        session = lease
         socket = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                failures = 0
-                granted.clear()
-        gate.reset()
-                setStatus("已连上，等 AI 发指令")
-                log("已连上中转站")
+                lease.publish {
+                    failures = 0
+                    setStatus("已连上，等 AI 发指令")
+                    log("已连上中转站")
+                }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (!lease.live()) return
                 val m = try { Json.parseToJsonElement(text) as? JsonObject } catch (e: Exception) { null } ?: return
                 if ((m["type"] as? JsonPrimitive)?.contentOrNull != "call") return
                 val id = (m["id"] as? JsonPrimitive)?.contentOrNull ?: return
                 val tool = (m["tool"] as? JsonPrimitive)?.contentOrNull ?: ""
                 val args = m["args"] as? JsonObject ?: buildJsonObject { }
+                // Advisory only. No arguments, grant decisions or credentials leave the device.
+                fun progress(phase: String) {
+                    lease.publish {
+                        webSocket.send(buildJsonObject {
+                            put("type", "progress"); put("id", id); put("phase", phase)
+                        }.toString())
+                    }
+                }
+                progress("queued")
                 // 一次只做一个操作，按顺序来
                 try {
-                    worker.execute {
+                    lease.enqueue {
                         var img: Pair<String, String>? = null
                         val (ok, out) = try {
-                            if (tool == "view_image") viewImage(args).let { (o, t, i) -> img = i; o to t } else handle(tool, args)
+                            RemoteCaller.run {
+                                if (tool == "view_image") {
+                                    val path = (args["path"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                                    val prompt = "外部 AI 请求读取并发送图片：" + path.take(240)
+                                    lease.publish { announceRemote(prompt) }
+                                    progress("approval")
+                                    if (!lease.live() || (application as FdsApp).approver.askRelay(prompt, false) != 1 ||
+                                        !lease.live()) false to "未允许发送图片"
+                                    else {
+                                        progress("running")
+                                        viewImage(args).let { (o, t, i) -> img = i; o to t }
+                                    }
+                                } else handle(tool, args, lease, ::progress)
+                            }
                         } catch (e: Exception) {
                             false to ("FDS 出错了：" + (e.message ?: e.javaClass.simpleName).take(120))
                         }
-                        webSocket.send(buildJsonObject {
+                        val payload = buildJsonObject {
                             put("type", "result"); put("id", id); put("ok", ok); put("text", RelayLogic.clip(out, 20000))
                             img?.let { put("image", it.first); put("mime", it.second) }
-                        }.toString())
+                        }.toString()
+                        lease.publish { webSocket.send(payload) }
                     }
                 } catch (e: Exception) { }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                lease.revoke()
+                retry(webSocket, "连接已关闭")
+                webSocket.cancel()
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = retry(webSocket, "断开了")
@@ -208,8 +284,10 @@ class RelayService : Service() {
         })
     }
 
-    private fun retry(ws: WebSocket, why: String) {
+    @Synchronized private fun retry(ws: WebSocket, why: String) {
         if (socket !== ws) return
+        session?.revoke()
+        session = null
         socket = null
         if (stopped) return
         val wait = RelayLogic.backoffSeconds(failures++)
@@ -249,11 +327,6 @@ class RelayService : Service() {
         return Triple(true, "图：" + f.name + "（原图 " + src.width + "×" + src.height + "，发送 " + w + "×" + h + "）",
             android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP) to mime)
     }
-
-    /** 这次连接里你已经点过“不再问”的工具。重新连上就清空。 */
-    private val granted = java.util.Collections.synchronizedSet(HashSet<String>())
-    /** 1.9.87：完全控制下的置信度闸门（每次连接重新开始） */
-    private val gate = TrustGate()
 
     /** 把 FDS 的工具清单给 Claude 看（id、名字、一句话说明、参数）。 */
     private fun toolList(core: app.fds.FdsCore): String = RelayLogic.toolGuide(core.registry.descriptors())
@@ -301,7 +374,8 @@ class RelayService : Service() {
     }
 
     /** 真正干活：（需要时）问你 → 走 FDS 原来的工具。返回 (成功没, 给 Claude 的文字)。 */
-    private fun handle(tool: String, args: JsonObject): Pair<Boolean, String> {
+    private fun handle(tool: String, args: JsonObject, lease: LegacyRelaySession, progress: (String) -> Unit): Pair<Boolean, String> {
+        if (!lease.live()) return false to "连接已失效"
         val app = application as FdsApp
         val core = app.core
         if (tool == "fds_tools") return true to toolList(core)
@@ -322,9 +396,11 @@ class RelayService : Service() {
         loadSwitches(core)
         val d = fdsTool.descriptor
         val summary = try { fdsTool.describeAction(mapped.args) } catch (e: Exception) { mapped.toolId }
-        lastAction = "AI 想：$summary"
+        if (!lease.publish {
+            lastAction = "AI 想：$summary"
+            announceRemote(summary)
+        }) return false to "连接已失效"
         log("请求 ${mapped.toolId} → $summary")
-        announceRemote(summary)
         if (app.approver.socialBlocked(mapped.toolId, summary)) {
             log("拦下（用户的社交账号）：$summary")
             return false to SocialGuard.WHY
@@ -335,40 +411,36 @@ class RelayService : Service() {
         )
         val prefs = getSharedPreferences("fds_prefs", Context.MODE_PRIVATE)
         val always = RelayLogic.alwaysSet(prefs.getString(RelayLogic.KEY_ALWAYS, ""))
-        // 1.9.87：开了「完全控制」就是想省事——不再每步问你，由置信度闸门给每个动作打风险分：
-        // 低分自动、中分问一次（同意后同类不再问）、高分直接拦。读过网页/别的应用之后往外发、删东西，分数会加高。
-        val fullOn = app.approver.fullControlOn()
-        val verdict = if (fullOn) gate.judge(mapped.toolId, mapped.args, summary, d.readOnly, d.risk == RiskLevel.LOW) else null
-        if (verdict?.decision == TrustGate.Decision.BLOCK) {
-            log("安全闸门拦下（风险 " + verdict.score + "）：$summary —— " + verdict.why)
-            GateLog.add(this, mapped.toolId, summary, verdict.why)
-            return false to ("FDS 安全闸门拦下了这个操作（" + verdict.why + "）。这类事只能用户自己做，告诉用户原因，不要换方法绕过。")
-        }
-        if (verdict?.decision == TrustGate.Decision.AUTO) log("完全控制，自动同意（风险 " + verdict.score + "）：$summary")
-        val needAsk = if (verdict != null) verdict.decision == TrustGate.Decision.ASK else (mode == RelayLogic.Ask.EACH ||
-            (mode == RelayLogic.Ask.SESSION && mapped.toolId !in granted && mapped.toolId !in always))
+        // Remote callers never inherit the local full-control setting or TrustGate.
+        val needAsk = lease.needsApproval(mode, mapped.toolId, always)
         if (needAsk) {
+            if (!lease.live()) return false to "连接已失效"
             setStatus("等你确认：$summary")
-            val why = verdict?.why?.takeIf { it.isNotEmpty() }?.let { "\n为什么问你：$it" } ?: ""
-            val c = app.approver.askRelay("AI 想：$summary$why", verdict != null || mode == RelayLogic.Ask.SESSION)
-            if (c >= 2 && verdict != null) gate.trust(verdict.key)
+            progress("approval")
+            val c = app.approver.askRelay("外部 AI 想：$summary", mode == RelayLogic.Ask.SESSION)
+            if (!lease.live()) return false to "连接已失效"
             if (c == 0) {
                 setStatus("已连上（上一步被你拒绝）")
                 log("你拒绝了：$summary")
                 return false to "用户在手机上拒绝了这个操作（或 60 秒没回应）。请停下来问用户，不要换个方法重试。"
             }
-            if (c >= 2) granted.add(mapped.toolId)
-            if (c == 3) prefs.edit().putString(RelayLogic.KEY_ALWAYS, RelayLogic.addAlways(prefs.getString(RelayLogic.KEY_ALWAYS, ""), mapped.toolId)).apply()
+            if (c >= 2 && mode == RelayLogic.Ask.SESSION) lease.remember(mapped.toolId) {
+                if (c == 3) prefs.edit().putString(RelayLogic.KEY_ALWAYS,
+                    RelayLogic.addAlways(prefs.getString(RelayLogic.KEY_ALWAYS, ""), mapped.toolId)).apply()
+            }
             waitPopupGone()
         }
+        if (!lease.live()) return false to "连接已失效"
         val requestId = UUID.randomUUID().toString()
-        val first = RemoteCaller.run { core.coordinator.submit(ToolCall(requestId, mapped.toolId, mapped.args)) }
-        // 你刚刚已经点过允许了，FDS 自己的那道确认不再重复弹
-        val res = if (first is ToolResult.PendingApproval) core.coordinator.approve(requestId) else first
+        progress("running")
+        val first = core.coordinator.submitLegacyRelay(ToolCall(requestId, mapped.toolId, mapped.args), lease::live)
+        val res = if (first is ToolResult.PendingApproval) {
+            if (lease.live()) core.coordinator.approve(requestId) else core.coordinator.deny(requestId)
+        } else first
+        if (!lease.live()) return false to "连接已失效"
         setStatus("已连上，等 AI 发指令")
         return when (res) {
             is ToolResult.Success -> {
-                gate.after(mapped.toolId)
                 log("完成：$summary")
                 true to res.data.toString()
             }

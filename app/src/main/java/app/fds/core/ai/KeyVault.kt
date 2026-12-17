@@ -54,6 +54,11 @@ class KeyVault(context: Context) {
         prefs.edit().remove(ivKey(slot)).remove(dataKey(slot)).apply()
     }
 
+    internal fun forgetRelayDevice(slot: String): Boolean {
+        require(slot.startsWith("relay_device_"))
+        return prefs.edit().remove(ivKey(slot)).remove(dataKey(slot)).commit()
+    }
+
     private fun secretKey(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore")
         store.load(null)

@@ -170,22 +170,26 @@ internal object PySandbox {
             // 1.9.168：带上具体原因，以前只有一句「失败」，用户和 AI 都不知道怎么办
             return JSONObject().put("ok", false).put("error", "工作区备份或脚本写入失败，已停止：" + why.ifEmpty { (e.message ?: e.javaClass.simpleName).take(160) })
         }
-        val responded = java.util.concurrent.atomic.AtomicBoolean(false)
-        val future = CompletableFuture<String>()
+        // A null response means the host rejected a late result. Do not seal pending backups.
+        data class Reply(val raw: String?, val responded: Boolean)
+        val future = CompletableFuture<Reply>()
         val pid = java.util.concurrent.atomic.AtomicInteger(0)
         val svcRef = java.util.concurrent.atomic.AtomicReference<Messenger?>(null)
         val callPool = Executors.newCachedThreadPool()
         val began = System.currentTimeMillis()
-        val deadline = began + timeoutMs
+        val deadline = PythonDeadline(timeoutMs) { android.os.SystemClock.elapsedRealtime() }
+        fun cancelled() = stopAt >= began || isCancelled?.invoke() == true
+        fun receive(raw: String, normal: Boolean = false) {
+            future.complete(Reply(if (deadline.expired()) null else raw, normal))
+        }
         val backups = Executors.newSingleThreadExecutor()
         fun active() = !future.isDone && !backups.isShutdown && stopAt < began &&
-            System.currentTimeMillis() <= deadline && isCancelled?.invoke() != true
+            !deadline.expired() && isCancelled?.invoke() != true
         val replyMessenger = Messenger(Handler(Looper.getMainLooper()) { m ->
             when (m.what) {
                 MSG_PID -> pid.set(m.arg1)
                 MSG_RESULT -> {
-                    responded.set(true)
-                    future.complete(m.data.getString("json") ?: "")
+                    receive(m.data.getString("json") ?: "", true)
                 }
                 MSG_BEFORE_WRITE -> {
                     val id = m.arg1
@@ -234,37 +238,42 @@ internal object PySandbox {
                         data = Bundle().apply { putString("ws", workspace); putString("main", main); putBoolean("bridge", callTool != null); putBoolean("backup", undo != null) }
                     })
                 } catch (e: Exception) {
-                    future.complete(JSONObject().put("ok", false).put("error", "连不上 Python 进程").toString())
+                    receive(JSONObject().put("ok", false).put("error", "连不上 Python 进程").toString())
                 }
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
-                future.complete(JSONObject().put("ok", false).put("error", "Python 进程意外结束了（可能内存不够）").toString())
+                receive(JSONObject().put("ok", false).put("error", "Python 进程意外结束了（可能内存不够）").toString())
             }
         }
         val bound = try { app.bindService(Intent(app, PySandboxService::class.java), conn, Context.BIND_AUTO_CREATE) } catch (e: Exception) { false }
         if (!bound) return JSONObject().put("ok", false).put("error", "没能启动 Python 进程")
-        var raw: String? = null
-        var cancelled = false
+        var reply: Reply? = null
+        var stopped = false
+        var timedOut = false
         while (true) {
+            if (cancelled()) { stopped = true; break }
+            val left = deadline.remaining()
+            if (left <= 0 && !future.isDone) { timedOut = true; break }
             try {
-                raw = future.get(300, TimeUnit.MILLISECONDS)
+                reply = future.get(left.coerceIn(0L, 300L), TimeUnit.MILLISECONDS)
+                timedOut = reply.raw == null
                 break
-            } catch (e: java.util.concurrent.TimeoutException) {
-                if (isCancelled?.invoke() == true || stopAt >= began) { cancelled = true; break }
-                if (System.currentTimeMillis() > deadline) break
-            } catch (e: Exception) {
+            } catch (_: java.util.concurrent.TimeoutException) {
+                continue
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
                 break
-            }
+            } catch (_: Exception) { break }
         }
         backups.shutdown()
         callPool.shutdown()
         try { app.unbindService(conn) } catch (e: Exception) { }
         if (pid.get() > 0) { try { Process.killProcess(pid.get()) } catch (e: Exception) { } }
-        if (cancelled) return JSONObject().put("ok", false).put("error", "已被你终止")
-        if (raw == null) return JSONObject().put("ok", false).put("error", "没有结果：代码运行超过 " + (timeoutMs / 1000) + " 秒（可能是死循环，或第一次启动 Python 较慢），已中止")
+        val raw = reply?.raw ?: return JSONObject().put("ok", false)
+            .put("error", deadline.failure(stopped, timedOut, undo?.lastReason))
         // 没收到 Python 正常退出消息（超时、进程死亡等）保留待核实状态。
-        try { if (responded.get()) undo?.complete() } catch (_: Exception) {
+        try { if (reply.responded) undo?.complete() } catch (_: Exception) {
             return JSONObject().put("ok", false).put("error", "代码已运行，但撤回校验未完成，请核实文件")
         }
         return try { JSONObject(raw) } catch (e: Exception) { JSONObject().put("ok", false).put("error", "读取运行结果失败") }

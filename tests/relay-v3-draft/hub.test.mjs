@@ -169,3 +169,37 @@ assert.equal(phone.closed, 4000);
 assert.equal(phone2.closed, null);
 
 console.log("hub ok");
+
+// Simulate the legacy 110s deadline without sleeping or calling a phone.
+for (const [phase, expected] of [[null, "未收到手机进度"], ["queued", "排队"],
+    ["approval", "等你确认"], ["running", "仍在运行"], ["done", "成功"]]) {
+  const ws = new MockWS();
+  const h = new PhoneHub({ getWebSockets: () => [ws], getTags: () => ["phone"] }, {});
+  const original = globalThis.setTimeout;
+  let expire;
+  try {
+    globalThis.setTimeout = (fn, ms, ...args) => {
+      if (ms !== 110000) return original(fn, ms, ...args);
+      assert.equal(expire, undefined);
+      expire = fn;
+      return 123;
+    };
+    const call = h.fetch(new Request("https://hub/call", {method:"POST",
+      body: JSON.stringify({tool:"fds_call", args:{tool:"gh.push"}})}));
+    await new Promise(resolve => setImmediate(resolve));
+    const {id} = ws.sent[0];
+    const send = (w, phase) => h.webSocketMessage(w, JSON.stringify({type:"progress",id,phase}));
+    await send(new MockWS(), "running");
+    await send(ws, "bogus");
+    if (phase) await send(ws, phase);
+    if (phase === "running") await send(ws, "approval");
+    if (phase === "done") await h.webSocketMessage(ws, JSON.stringify({type:"result", id, ok:true, text:"成功"}));
+    else expire();
+    const res = await (await call).json();
+    assert.equal(res.ok, phase === "done");
+    assert.ok(res.text.includes(expected), res.text);
+    assert.equal(h.pending.size, 0);
+    await send(ws, "running");
+    assert.equal(h.pending.size, 0);
+  } finally { globalThis.setTimeout = original; }
+}

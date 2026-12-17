@@ -1,0 +1,133 @@
+name: FDS Security Emulator
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security-device-tests:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+          cache-disabled: true
+      - name: Generate an ephemeral signing key for app and worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e app/debug.keystore && test ! -L app/debug.keystore || exit 1
+          keytool -genkeypair -keystore app/debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 7 -dname "CN=FDS Disposable Emulator"
+      - name: Prepare disposable Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_USER_HOME="$RUNNER_TEMP/fds-security-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "SDK root: $SDK_ROOT"
+          TOOLS="$SDK_ROOT/cmdline-tools/latest/bin"
+          if [ ! -x "$TOOLS/sdkmanager" ] || [ ! -x "$TOOLS/avdmanager" ]; then
+            TOOLS=""
+            for candidate in "$SDK_ROOT"/cmdline-tools/*/bin; do
+              if [ -x "$candidate/sdkmanager" ] && [ -x "$candidate/avdmanager" ]; then
+                TOOLS="$candidate"
+                break
+              fi
+            done
+          fi
+          if [ -z "$TOOLS" ]; then
+            echo "::error::Android SDK command-line tools unavailable"
+            exit 1
+          fi
+          "$TOOLS/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "emulator" "platforms;android-36" "system-images;android-35;google_apis;x86_64"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$TOOLS/avdmanager" create avd --force --name fds_security_ci --path "$ANDROID_AVD_HOME/fds_security_ci.avd" --package "system-images;android-35;google_apis;x86_64" <<< no
+          "$TOOLS/avdmanager" list avd
+          test -f "$ANDROID_AVD_HOME/fds_security_ci.ini"
+          test -f "$ANDROID_AVD_HOME/fds_security_ci.avd/config.ini"
+          "$SDK_ROOT/emulator/emulator" -list-avds | grep -Fx fds_security_ci
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/emulator" >> "$GITHUB_PATH"
+      - name: Build and execute actual instrumentation tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p security-ci
+          emulator -avd fds_security_ci -port 5554 -no-window -no-audio -no-snapshot -wipe-data -gpu swiftshader_indirect -accel on >security-ci/emulator.log 2>&1 &
+          EMULATOR_PID=$!
+          export ANDROID_SERIAL=emulator-5554
+          cleanup() {
+            adb -s "$ANDROID_SERIAL" emu kill >/dev/null 2>&1 || true
+            kill "$EMULATOR_PID" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          adb start-server
+          for i in $(seq 1 180); do
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              cat security-ci/emulator.log
+              echo "::error::Emulator exited before boot"
+              exit 1
+            fi
+            if [ "$(timeout 5 adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then break; fi
+            sleep 2
+          done
+          if [ "$(timeout 5 adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" != "1" ]; then
+            cat security-ci/emulator.log
+            echo "::error::Android boot deadline exceeded"
+            exit 1
+          fi
+          test "$(adb -s "$ANDROID_SERIAL" shell getprop ro.product.cpu.abi | tr -d '\r')" = "x86_64"
+          adb -s "$ANDROID_SERIAL" shell input keyevent 82
+          # Companion is built and installed only on this disposable emulator.
+          gradle -PfdsSecurityEmulator=true :security-python-worker:assembleDebug --stacktrace
+          adb -s "$ANDROID_SERIAL" install -r security-python-worker/build/outputs/apk/debug/security-python-worker-debug.apk
+          # Keep the original isolatedProcess test strict: a companion success
+          # must not hide an isolatedProcess failure.
+          gradle -PfdsSecurityEmulator=true :app:connectedDebugAndroidTest --stacktrace
+      - name: Verify actual device execution and publish only test names and status
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          required = {('app.fds.relay.RelayResetDeviceTest', 'rotateClearsSavedGrantAndLeavesRelayOff'),
+                      ('app.fds.core.ConfirmationAdmissionTest', 'legacyRelayChecksLeaseAgainAtWorkerAdmission')}
+          passed = set()
+          bad = False
+          rows = []
+          for path in pathlib.Path('app/build/outputs/androidTest-results/connected').rglob('TEST-*.xml'):
+              for case in ET.parse(path).iter('testcase'):
+                  key = (case.attrib['classname'], case.attrib['name'])
+                  state = next((e.tag for e in case if e.tag in ('failure','error','skipped')), 'passed')
+                  if state == 'passed':
+                      passed.add(key)
+                  elif state != 'skipped' or key in required:
+                      bad = True
+                  rows.append(state + ' ' + '.'.join(key))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              print('Passed unique device tests:', len(passed), file=out)
+              for row in sorted(rows):
+                  print('    ' + row, file=out)
+          if bad or required - passed:
+              raise SystemExit('Device failures or missing required tests: ' + str(required - passed))
+          PY
