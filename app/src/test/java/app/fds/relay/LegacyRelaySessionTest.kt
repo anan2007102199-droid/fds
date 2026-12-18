@@ -7,6 +7,25 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class LegacyRelaySessionTest {
+    @Test fun repeatEditsShareOnlyTheApprovedGroupAndScope() {
+        val session = LegacyRelaySession()
+        fun key(id: String, scope: String = "repos/fds/", epoch: Long = 1L) =
+            RelayLogic.grantKey(epoch, id, scope)
+        fun ask(k: String) = session.needsApproval(RelayLogic.Ask.SESSION, k)
+        assertTrue(ask(key("code.edit")))
+        session.remember(key("code.write")) {}
+        assertFalse(ask(key("code.edit")))
+        assertTrue(ask(key("code.read")))
+        assertTrue(ask(key("code.edit", "repos/other/")))
+        assertTrue(ask(key("code.edit", epoch = 2L)))
+        assertTrue(session.needsApproval(RelayLogic.Ask.EACH, key("code.write")))
+        session.remember(key("gh.diff", "owner/fds")) {}
+        assertFalse(ask(key("gh.runs", "owner/fds")))
+        assertTrue(ask(key("gh.push", "owner/fds")))
+        session.revoke()
+        assertTrue(ask(key("code.edit")))
+    }
+
     @Test fun replacementKeepsServerAndNeverDowngradesV2() {
         val next = LegacyRelaySession.replacement("wss://host.test:9443/phone/abcdefghijklmnop") { "fresh" }
         assertEquals("wss://host.test:9443/phone/fresh", next)

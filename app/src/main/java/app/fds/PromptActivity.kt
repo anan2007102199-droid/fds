@@ -51,7 +51,11 @@ class PromptActivity : Activity() {
         if (approval != null) {
             if (r.offerGrant) {
                 box.addView(button(r.grantText, true) { finishWith { approval.complete(CHOICE_TASK_PAGE) } })
-                box.addView(button(r.alwaysText) { finishWith { approval.complete(CHOICE_ALWAYS_PAGE) } })
+                if (r.alwaysText.isNotBlank()) {
+                    box.addView(button(r.alwaysText) { finishWith { approval.complete(CHOICE_ALWAYS_PAGE) } })
+                } else {
+                    box.addView(button("只允许这一次") { finishWith { approval.complete(CHOICE_ONCE_PAGE) } })
+                }
             } else {
                 box.addView(button("允许", true) { finishWith { approval.complete(CHOICE_ONCE_PAGE) } })
             }

@@ -130,6 +130,18 @@ object RelayLogic {
 
     enum class Ask { AUTO, SESSION, EACH }
 
+    // Only group an already eligible session scope. Keep reads separate from edits.
+    internal fun grantGroup(tool: String): String = when (tool) {
+        "code.write", "code.edit" -> "写入和修改文件"
+        "gh.diff", "gh.runs" -> "查看改动和构建进度"
+        "screen.back", "screen.scroll" -> "返回和滚动"
+        "code.read" -> "读取文件"
+        else -> tool
+    }
+
+    internal fun grantKey(epoch: Long, tool: String, scope: String?) =
+        if (scope == null) tool else "$epoch:${grantGroup(tool)}:$scope"
+
     /** 你选了“总是允许这一类”的工具（存在手机上，重连、重启都还在；在“AI 连接”里可以收回）。 */
     const val KEY_ALWAYS = "relay_always"
 

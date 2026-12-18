@@ -180,5 +180,5 @@ const val GRANT_TASK = "允许（本次任务里不再问）"
 const val GRANT_TASK_WS = "允许（本次任务里这一类不再问）"
 
 const val ALWAYS_TAPS = ""
-const val GRANT_RELAY = "允许（这次连接里同一工具不再问）"
+const val GRANT_RELAY = "允许本次连接内的上述范围"
 const val ALWAYS_RELAY = ""
