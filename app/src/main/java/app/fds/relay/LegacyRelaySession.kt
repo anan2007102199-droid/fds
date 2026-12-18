@@ -5,6 +5,7 @@ import java.util.concurrent.Executors
 /** One lease per WebSocket. A new connection can never revive this object. */
 internal class LegacyRelaySession {
     @Volatile private var open = true
+    @Volatile var task: DevTask? = null
     private val grants = HashSet<String>()
     private val queue = Executors.newSingleThreadExecutor { r ->
         Thread(r, "fds-relay").apply { isDaemon = true }
@@ -35,6 +36,7 @@ internal class LegacyRelaySession {
     @Synchronized fun revoke() {
         if (!open) return
         open = false
+        task = null
         grants.clear()
         queue.shutdownNow()
     }

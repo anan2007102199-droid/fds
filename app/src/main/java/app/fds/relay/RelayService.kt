@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import app.fds.FdsApp
 import app.fds.SocialGuard
 import app.fds.Tiers
+import app.fds.tools.dev.GitHub as TaskGitHub
 import app.fds.core.tool.ApprovalMode
 import app.fds.core.tool.ErrorCodes
 import app.fds.core.tool.RiskLevel
@@ -62,6 +63,18 @@ class RelayService : Service() {
         }
 
         @Volatile private var running: RelayService? = null
+        internal fun revokeDevTask() {
+            running?.let { service ->
+                service.grantEpoch.incrementAndGet()
+                service.session?.task = null
+            }
+        }
+        internal fun taskRepo(): String? {
+            val service = running ?: return null
+            return service.session?.task?.takeIf {
+                it.live(android.os.SystemClock.elapsedRealtime(), service.grantEpoch.get())
+            }?.repo
+        }
 
         fun stop(c: Context) {
             running?.disconnect()
@@ -341,7 +354,8 @@ class RelayService : Service() {
     }
 
     /** 把 FDS 的工具清单给 Claude 看（id、名字、一句话说明、参数）。 */
-    private fun toolList(core: app.fds.FdsCore): String = RelayLogic.toolGuide(core.registry.descriptors())
+    private fun toolList(core: app.fds.FdsCore): String = RelayLogic.toolGuide(core.registry.descriptors()) +
+        if (getSharedPreferences("fds_prefs", MODE_PRIVATE).getBoolean(DevTask.ENABLE, false)) DevTask.GUIDE else ""
 
     @Suppress("unused")
     private fun toolListOld(core: app.fds.FdsCore): String {
@@ -392,7 +406,43 @@ class RelayService : Service() {
         val core = app.core
         if (tool == "fds_tools") return true to toolList(core)
         val r = RelayLogic.map(tool, args) { RelayLogic.pickPackage(launcherApps(), it) }
-        val m0 = r.mapped ?: return false to (r.error ?: "参数不对")
+        val raw = r.mapped ?: return false to (r.error ?: "参数不对")
+        val prefs = getSharedPreferences("fds_prefs", MODE_PRIVATE)
+        val epoch = grantEpoch.get()
+        fun full() = Tiers.current(prefs) == Tiers.ALL
+        fun enabled() = full() && prefs.getBoolean(DevTask.ENABLE, false) && grantEpoch.get() == epoch && lease.live()
+        fun now() = android.os.SystemClock.elapsedRealtime()
+        fun checkout(repo: String) = TaskGitHub.loadMeta(this, repo)?.let {
+            it.repo == repo && it.branch == "main"
+        } == true
+        val ticket = (raw.args["_task"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (raw.toolId == "task.end") {
+            val current = lease.task ?: return false to "没有进行中的开发任务"
+            if (ticket != current.id) return false to "任务编号不符"
+            lease.task = null
+            return true to "任务授权已结束"
+        }
+        if (raw.toolId == "task.begin") {
+            if (!enabled()) return false to "请在完全控制下启用开发任务一次授权"
+            val plan = DevTask.parse(raw.args, epoch) ?: return false to "请指定仓库、push 布尔值和 workflows 数组"
+            if (!checkout(plan.repo)) return false to "请先准备该仓库的 main 工作区"
+            if (lease.task?.live(now(), epoch) == true) return false to "请先结束当前开发任务"
+            progress("approval")
+            if (app.approver.askRelay(plan.summary, false) != 1) return false to "任务未获批准，请停止"
+            waitPopupGone()
+            if (!enabled() || !checkout(plan.repo)) return false to "授权环境已变化"
+            plan.begin(now())
+            if (!lease.publish { lease.task = plan }) return false to "连接已失效"
+            setStatus("开发任务 · " + plan.repo)
+            return true to buildJsonObject { put("_task", plan.id); put("repo", plan.repo) }.toString()
+        }
+        val task = if ("_task" in raw.args) {
+            val current = lease.task
+            if (current == null || ticket != current.id || !enabled() || !current.live(now(), epoch))
+                return false to "任务已失效或编号不符"
+            current
+        } else null
+        val m0 = if (task == null) raw else RelayLogic.Mapped(raw.toolId, JsonObject(raw.args - "_task"))
         // 1.9.59：统一工具（file.* / memory）在连接里也能用，改写成原来的工具再走审批
         var m1 = m0
         if (m0.toolId in RelayUnified.IDS) {
@@ -417,18 +467,20 @@ class RelayService : Service() {
             log("拦下（用户的社交账号）：$summary")
             return false to SocialGuard.WHY
         }
-        val prefs = getSharedPreferences("fds_prefs", MODE_PRIVATE)
-        val epoch = grantEpoch.get()
-        fun full() = Tiers.current(prefs) == Tiers.ALL
+        if (task != null && (!checkout(task.repo) ||
+            (d.risk != RiskLevel.LOW && d.risk != RiskLevel.MEDIUM) ||
+            !task.reserve(mapped.toolId, mapped.args, now(), epoch, d.risk == RiskLevel.LOW, d.approval == ApprovalMode.ALWAYS)))
+            return false to "不在本任务授权范围，或次数已用完"
         val scope = RelayLogic.sessionScope(mapped, full(), d.risk == RiskLevel.LOW, d.approval == ApprovalMode.ALWAYS)
             ?: RelayLogic.screenScope(mapped.toolId, full(), d.readOnly, d.risk == RiskLevel.MEDIUM, d.approval == ApprovalMode.NEVER)
         val grantKey = RelayLogic.grantKey(epoch, mapped.toolId, scope)
-        fun active() = lease.live() && (scope == null || (full() && epoch == grantEpoch.get()))
+        fun active() = if (task != null) enabled() && lease.task === task && task.live(now(), epoch)
+            else lease.live() && (scope == null || (full() && epoch == grantEpoch.get()))
         val mode = if (scope != null) RelayLogic.Ask.SESSION else RelayLogic.askMode(
             mapped.toolId, d.readOnly, d.risk == RiskLevel.LOW,
             d.approval == ApprovalMode.ALWAYS, false
         )
-        val needAsk = lease.needsApproval(mode, grantKey)
+        val needAsk = task == null && lease.needsApproval(mode, grantKey)
         if (needAsk) {
             if (!lease.live()) return false to "连接已失效"
             setStatus("等你确认：$summary")
@@ -451,6 +503,7 @@ class RelayService : Service() {
         if (!lease.live()) return false to "连接已失效"
         val requestId = UUID.randomUUID().toString()
         progress("running")
+        if (!active()) return false to "授权已失效"
         val first = core.coordinator.submitLegacyRelay(ToolCall(requestId, mapped.toolId, mapped.args), ::active)
         val res = if (first is ToolResult.PendingApproval) {
             if (active()) core.coordinator.approve(requestId) else core.coordinator.deny(requestId)

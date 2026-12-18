@@ -166,11 +166,42 @@ internal fun ToolboxPage(
                 Tiers.CHAT -> "现在：只聊天，AI 不碰手机。"
                 Tiers.DAILY -> "现在：日常助手，能看屏幕、点击、打字、调设置、读剪贴板和通知；不碰文件；可以联网查资料查资料、不放桌面特效。"
                 Tiers.FULL -> "现在：全能，在日常助手基础上加文件管理（部分文件夹）、联网查资料、桌面特效。"
-                Tiers.ALL -> "现在：完全控制，权限同“全能”，仅返回和滚动可跳过动作确认。点击、输入和外传仍逐次确认。"
+                Tiers.ALL -> "完全控制 · 可为外部 AI 单独开启开发任务授权。其他操作沿用原有确认规则。"
                 else -> "现在：自定义（下面每项自己调）。"
             },
             style = MaterialTheme.typography.bodySmall
         )
+    }
+    if (tierNow == Tiers.ALL) {
+        val key = app.fds.relay.DevTask.ENABLE
+        var allowTask by remember { mutableStateOf(prefs.getBoolean(key, false)) }
+        FdsCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("开发任务一次授权", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(checked = allowTask, onCheckedChange = { on ->
+                    prefs.edit().putBoolean(key, on).apply()
+                    if (!on) app.fds.relay.RelayService.revokeDevTask()
+                    allowTask = on
+                })
+            }
+            Text(if (allowTask) "外部 AI 可申请一次确认，限一个仓库，包含你同意的编辑、推送与指定工作流。30 分钟后或断开即失效。"
+                else "沿用原有逐次确认或本次连接授权。开启后仍需确认每个开发任务。",
+                style = MaterialTheme.typography.bodySmall)
+            if (allowTask) {
+                var current by remember { mutableStateOf(app.fds.relay.RelayService.taskRepo()) }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    while (true) {
+                        current = app.fds.relay.RelayService.taskRepo()
+                        kotlinx.coroutines.delay(1500)
+                    }
+                }
+                Text(current?.let { "当前仓库：$it" } ?: "暂无已授权任务")
+                if (current != null) TextButton(onClick = {
+                    app.fds.relay.RelayService.revokeDevTask()
+                    current = null
+                }) { Text("结束本次授权") }
+            }
+        }
     }
     if (confirmAll) {
         androidx.compose.material3.AlertDialog(
