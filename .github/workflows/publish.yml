@@ -5,7 +5,7 @@ on:
       sign:
         description: Sign and stage verified 1.9.215 to this repository
         type: boolean
-        default: false
+        default: true
 permissions:
   contents: read
   actions: read
@@ -49,8 +49,8 @@ jobs:
           grep "^package: name='app.fds.android' " previous.txt
           test "$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" previous.txt)" -lt 480
           "$bt/apksigner" verify --min-sdk-version 30 --print-certs old.apk > old.cert
-          cat old.cert
-          grep 'certificate SHA-256 digest:' old.cert | tee expected
+          echo 9746490b01777b3c995573d97ded99b323fc748dd633ea8d55229219aef7630c > expected
+          awk '/certificate SHA-256 digest:/ {print $NF}' old.cert | diff expected -
           "$bt/apksigner" lineage --in old.apk --print-certs > old.lineage
           grep 'SHA-256 digest:' old.lineage
       - name: Sign with original key and preserve rotation history
@@ -66,6 +66,7 @@ jobs:
           printf '%s' "${KS:?missing FDS_KEYSTORE_B64}" | base64 -d > "$key"
           unset KS
           test -n "${KS_PASS:?missing FDS_KEYSTORE_PASS}"
+          keytool -exportcert -alias fds -keystore "$key" -storepass:env KS_PASS | sha256sum | cut -d' ' -f1 | diff expected -
           "$BT/apksigner" sign --ks "$key" --ks-pass env:KS_PASS --ks-key-alias fds --key-pass env:KS_PASS \
             --v1-signing-enabled false --v2-signing-enabled false --v3-signing-enabled true --v4-signing-enabled false \
             --lineage old.apk --rotation-min-sdk-version 28 --out "$APK" candidate.apk
@@ -76,13 +77,13 @@ jobs:
         run: |
           set -euo pipefail
           "$BT/apksigner" verify --verbose --print-certs "$APK" > new.cert
-          grep '^Signer #1 certificate SHA-256 digest:' new.cert | diff expected -
+          awk '/certificate SHA-256 digest:/ {print $NF}' new.cert | diff expected -
           "$BT/apksigner" lineage --in "$APK" --print-certs > new.lineage
           diff old.lineage new.lineage
           "$BT/aapt" dump badging "$APK" > signed.txt
           cmp package.txt signed.txt
           sha256sum "$APK" | tee checksum
-          printf '%s\n\n' '适用于 Android 11 及以上的 ARM64 手机。本次仅提供主程序。' '修复模块制作接口绑定。更新时核对安装包身份并确认安装。单包默认更新源改为本仓库。' '已核对 1.9.136 的签名和轮换记录。尚未在所有历史版本上实测覆盖升级。请先备份，若系统提示签名冲突，请保留旧版及数据。' "源码 https://github.com/$GITHUB_REPOSITORY/commit/$SOURCE" "app.fds.android · versionCode 480 · $(stat -c %s "$APK") bytes" "$(cat expected)" "SHA-256 $(cut -d' ' -f1 checksum)" > notes
+          printf '%s\n\n' '适用于 Android 11 及以上的 ARM64 手机。本次仅提供主程序。' '修复模块制作接口绑定。更新时核对安装包身份并确认安装。单包默认更新源改为本仓库。' '已核对 1.9.136 的签名和轮换记录。尚未在所有历史版本上实测覆盖升级。请先备份，若系统提示签名冲突，请保留旧版及数据。' "源码 https://github.com/$GITHUB_REPOSITORY/commit/$SOURCE" "app.fds.android · versionCode 480 · $(stat -c %s "$APK") bytes" "签名证书 SHA-256 $(cat expected)" "SHA-256 $(cut -d' ' -f1 checksum)" > notes
           gh release create v1.9.215 "$APK" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --title 'FDS 1.9.215' --notes-file notes --draft
           url=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft and .tag_name=="v1.9.215") | .assets[] | select(.name=="FDS-1.9.215.apk") | .url')
           gh api -H 'Accept: application/octet-stream' "$url" > downloaded.apk
