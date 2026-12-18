@@ -22,7 +22,28 @@ jobs:
         trap 'rm -f k t.apk*' EXIT
         [[ -n "$B" && -n "$S" && -n "$A" && -n "$P" ]] || { echo "Missing secret"; exit 1; }
         printf '%s' "$B"|tr -d '[:space:]'|base64 -d >k 2>/dev/null || { echo 'Invalid Base64'; exit 1; }
-        keytool -list -keystore k -storepass:env S &>/dev/null || { echo 'Check store and password'; exit 1; }
+        python3 - <<'PY'
+        import pathlib,base64,re
+        b=pathlib.Path('k').read_bytes()
+        def valid(b):
+            return b.startswith(bytes.fromhex('feedfeed')) or b.startswith(bytes.fromhex('cececece')) or (b[:1]==b'0' and bytes.fromhex('020103') in b[:10])
+        if not valid(b):
+            if b.startswith(b'PK'): raise SystemExit('ZIP archive instead of keystore')
+            if b.startswith(b'-----BEGIN'): raise SystemExit('PEM instead of keystore')
+            try: nested=base64.b64decode(b)
+            except ValueError: nested=b''
+            if valid(nested): raise SystemExit('Double Base64 encoding')
+            raise SystemExit('Unrecognized keystore format')
+        print('Recognized keystore header')
+        PY
+        if ! result=$(keytool -list -keystore k -storepass:env S 2>&1); then
+          case "$result" in
+            *incorrect*|*tampered*|*password*|*Password*) echo 'Store password or integrity failure';;
+            *EOF*|*length*) echo 'Truncated or damaged store';;
+            *) echo 'Keystore load error';;
+          esac
+          exit 1
+        fi
         keytool -list -keystore k -storepass:env S -alias "$A" &>/dev/null || { echo 'Check alias'; exit 1; }
         d=$(ls -d $ANDROID_HOME/build-tools/*|sort -V|tail -1)
         echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.fds.probe"><uses-sdk android:minSdkVersion="30"/><application android:hasCode="false"/></manifest>' >AndroidManifest.xml
