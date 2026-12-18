@@ -23,6 +23,17 @@ class ContentArchiveTest {
         return mapOf("module.json" to raw,"module.sig" to sig,"reference/a.txt" to body)
     }
     private fun read(files:Map<String,ByteArray>) = ContentArchive.read(ContentArchive.pack(files)) { key to "test" }
+    @Test fun completeZipAndMatchingDirectoryRequired() {
+        val valid = ContentArchive.pack(data())
+        fun verify(b: ByteArray) = ContentArchive.read(b) { key to "test" }
+        assertEquals("sample", verify(valid).materials.single())
+        val changed = valid.copyOf()
+        val central = java.nio.ByteBuffer.wrap(valid).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(valid.size - 6)
+        changed[central + 46] = 'x'.code.toByte()
+        for (bad in listOf(valid.copyOf(valid.size - 1),valid + byteArrayOf(1),changed))
+            assertTrue(runCatching { verify(bad) }.isFailure)
+    }
+
     @Test fun signedContentOnly() {
         assertEquals(listOf("sample"),read(data()).materials)
         for (invalid in listOf(data()+("reference/a.txt" to "change".toByteArray()),

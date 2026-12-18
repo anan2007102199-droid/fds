@@ -71,8 +71,8 @@ internal object ModuleHost : ModuleGateway, ModuleTrust, Maker {
     private fun entry(key: ModuleKeyPolicy.Key,label:String,ids:List<String>,phone:Boolean) =
         JSONObject().put("key",key.spkiBase64).put("label",label).put("ids",JSONArray(ids))
             .put("phone",phone).put("added",System.currentTimeMillis()).put("revoked",false)
-    private fun read(d: JSONObject, bytes: ByteArray): ContentArchive.Verified {
-        val v = ContentArchive.read(bytes) { id ->
+    private fun read(d: JSONObject, bytes: ByteArray, incoming: Boolean = false): ContentArchive.Verified {
+        val v = ContentArchive.read(bytes, checkContainer = incoming) { id ->
             val k = d.getJSONObject("keys").getJSONObject(id)
             require(!k.getBoolean("revoked"))
             ModuleKeyPolicy.Key.parse(k.getString("key")) to k.getString("label")
@@ -179,7 +179,7 @@ internal object ModuleHost : ModuleGateway, ModuleTrust, Maker {
     }
     @Synchronized private fun stage(bytes:ByteArray):String {
         check(ready)
-        accept(db,read(db,bytes).info)
+        accept(db,read(db,bytes,incoming=true).info)
         candidateToken=token()
         expires=SystemClock.elapsedRealtime()+600000
         candidate=bytes
@@ -259,6 +259,10 @@ internal object ModuleHost : ModuleGateway, ModuleTrust, Maker {
             state=Outcome.APPLIED
             "已完成"
         },{ msg -> onResult(Result(if(state!=Outcome.APPLIED && view.revision!=snap.revision) Outcome.STALE else state,msg)) })
+    }
+    @Synchronized fun materialAt(ref:Ref, index:Int):String {
+        check(snap.items.any { it.installed?.ref==ref && it.status==Status.ENABLED })
+        return read(db,bytes(ref)).materials[index]
     }
     @Synchronized fun material(ref:Ref):String {
         check(snap.items.any { it.installed?.ref==ref && it.status==Status.ENABLED })

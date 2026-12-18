@@ -74,14 +74,14 @@ fun ModulesV2Section(gw: ModuleGateway = ModuleGateway.current) {
     ) { uri -> if (uri != null) ModuleHost.importFile(ctx,uri) { msg = it } }
     var exportRef by remember { mutableStateOf<ModuleGateway.Ref?>(null) }
     val save = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip")
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         val ref = exportRef
         exportRef = null
         if (uri != null && ref != null) ModuleHost.export(ctx,ref,uri) { msg = it }
     }
-    OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text("导入已签名的资料模块") }
-    Text("导入前请先核对并添加签名者。待安装包保留十分钟。", style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text("导入扩展包（.fdsmod / .zip）") }
+    Text("先核对完整指纹，在下方添加签名者，再选文件。验签后有 10 分钟可安装，安装后默认停用。", style = MaterialTheme.typography.bodySmall)
     if (snap.items.isEmpty()) Text("还没有模块。", style = MaterialTheme.typography.bodySmall)
     for (it in snap.items) Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier.fillMaxWidth()) {
@@ -91,7 +91,8 @@ fun ModulesV2Section(gw: ModuleGateway = ModuleGateway.current) {
             Text(ModuleView.status(it.status), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             if (d != null) {
                 if (d.summary.isNotBlank()) Text(d.summary, style = MaterialTheme.typography.bodySmall)
-                Text(ModuleView.kind(d.kind), style = MaterialTheme.typography.bodySmall)
+                Text(ModuleView.kind(d.kind) + " · " + d.contents.size + " 个文件", style = MaterialTheme.typography.bodySmall)
+                Text("ID：" + d.ref.id, style = MaterialTheme.typography.bodySmall)
                 Text("签名者：" + d.signerLabel + " · 版本 " + d.ref.versionCode + " · " + ModuleView.size(d.bytes),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (d.requests.isEmpty()) Text("不申请任何工具权限", style = MaterialTheme.typography.bodySmall)
@@ -113,21 +114,38 @@ fun ModulesV2Section(gw: ModuleGateway = ModuleGateway.current) {
                 if (key.isNotEmpty()) androidx.compose.foundation.text.selection.SelectionContainer { Text(key) }
                 TextButton(onClick = {
                     exportRef = export.ref
-                    save.launch(export.ref.id + ".zip")
-                }) { Text("导出版本 " + export.ref.versionCode) }
+                    save.launch(export.ref.id + ModuleContainer.SUFFIX)
+                }) { Text("导出 .fdsmod · v" + export.ref.versionCode) }
             }
             if (row.status == ModuleGateway.Status.ENABLED && row.installed != null) {
                 var body by remember(snap.revision,row.id) { mutableStateOf("") }
                 var viewing by remember(snap.revision,row.id) { mutableStateOf(false) }
                 TextButton(onClick = { viewing = !viewing }) { Text(if(viewing) "收起" else "查看并选用资料") }
                 if (viewing) {
-                    LaunchedEffect(snap.revision,row.id) {
-                        body = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            runCatching { ModuleHost.material(row.installed.ref) }.getOrDefault("资料不可用")
+                    val names = row.installed.contents
+                    var index by remember(snap.revision, row.id) { mutableIntStateOf(0) }
+                    var expanded by remember { mutableStateOf(false) }
+                    if (names.isNotEmpty()) Box {
+                        OutlinedButton(onClick = { expanded = true }) {
+                            Text("${index+1}/${names.size} · " + names[index] + " ▾")
+                        }
+                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            names.forEachIndexed { i, path ->
+                                DropdownMenuItem(text = { Text(path) }, onClick = {
+                                    body = ""
+                                    index = i
+                                    expanded = false
+                                })
+                            }
                         }
                     }
-                    Text("长按选择需要的内容，再粘贴到对话。请勿发送隐私资料。")
-                    var page by remember { mutableIntStateOf(0) }
+                    LaunchedEffect(snap.revision,row.id,index) {
+                        body = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { ModuleHost.materialAt(row.installed.ref, index) }.getOrDefault("资料不可用")
+                        }
+                    }
+                    Text("长按选择需要的内容，再粘贴到对话。不会自动发送或执行。")
+                    var page by remember(snap.revision,row.id,index) { mutableIntStateOf(0) }
                     val pages = remember(body) { body.chunked(3000) }
                     if (page in pages.indices) {
                         androidx.compose.foundation.text.selection.SelectionContainer { Text(pages[page]) }

@@ -39,7 +39,7 @@ internal object ContentArchive {
     private fun JsonObject.fields(vararg names: String) = require(keys == names.toSet())
     private fun JsonObject.str(k: String) = getValue(k).jsonPrimitive.also { require(it.isString) }.content
     private fun JsonObject.number(k: String) = getValue(k).jsonPrimitive.also { require(!it.isString) }.int
-    fun read(bytes: ByteArray, trust: (String) -> Pair<ModuleKeyPolicy.Key,String>): Verified {
+    fun read(bytes: ByteArray, checkContainer: Boolean = true, trust: (String) -> Pair<ModuleKeyPolicy.Key,String>): Verified {
         require(bytes.size in 1..MAX)
         val entries = linkedMapOf<String,ByteArray>()
         var total = 0
@@ -60,6 +60,7 @@ internal object ContentArchive {
                 entries[name] = data
             }
         }
+        if (checkContainer) ModuleContainer.validate(bytes, entries)
         val raw = entries.remove("module.json")!!
         val signature = entries.remove("module.sig")!!
         val json = raw.decodeToString(throwOnInvalidSequence = true)

@@ -1,0 +1,31 @@
+# FDS 资料扩展包（.fdsmod）
+
+1.9.220 起，手机默认导出 .fdsmod。它沿用 v2 的签名 ZIP32，未改动签名域和模块身份。以前由 FDS 导出的完整 .zip 也可导入。后缀只供识别，改名不能绕过验证。
+
+## 在手机上制作与安装
+
+1. 打开「插件与模块」，点「做一个资料模块」，选择准备分享的资料、范例、提示模板。确认内容并签名，导出 .fdsmod。
+2. 单独提供分享用公钥。接收方通过另一条可信途径核对完整指纹，在「信任的模块作者 → 导入开发者公钥」中只授权对应模块 ID。私钥不要分享。
+3. 导入后检查标题、ID、版本和签名者，在十分钟内确认安装。初始停用。启用后点「查看并选用资料」，按文件切换，长按复制需要的文字。内容不会自动发送或执行。
+4. 更新需相同签名者和更高版本号。可在模块管理中停用或撤销签名者。
+
+## 开发者封包
+
+在本目录运行，示例使用 Python 3、cryptography、jsonschema 4.18+ 和 OpenSSL。请使用自己的 P-256 模块签名密钥，妥善备份，不使用 FDS 应用签名密钥。不要把密钥放在模块目录或源码仓库里。
+
+```sh
+cp -R content demo
+# 先编辑 demo/module.json 中的 ID、标题和摘要，再运行以下命令
+openssl pkey -in "$HOME/module-key.pem" -pubout -out pub.pem
+python3 pack_v2.py demo --pubkey pub.pem --version 1
+openssl dgst -sha256 -sign "$HOME/module-key.pem" -out demo/module.sig demo/sign-input.bin
+python3 bundle_v2.py demo pub.pem demo.fdsmod
+```
+
+发布前请把 demo/module.json 中的 ID、标题和摘要改为你自己的，并从打包前重新执行签名步骤。输出文件应放在模块目录外，工具不覆盖已存在的文件。
+
+## 边界
+
+包顶层只有 module.json、module.sig 和清单列出的 UTF-8 文本。支持 reference、example、prompt 三类，文件名见 module.schema.json。最多 64 个文本，每个不超过 1 MiB，正文总计 8 MiB，包最大 9 MiB。使用上面的工具生成单卷、无注释、无额外条目、目录顺序一致的 ZIP32。签名输入为 FDS-MODULE-V2、一个零字节和清单原始字节。公钥不从扩展包自动信任。
+
+扩展不能请求工具权限，不含可执行脚本、原生库或 APK。官方推理插件仍由系统安装，GGUF 权重从模型选择器导入。
