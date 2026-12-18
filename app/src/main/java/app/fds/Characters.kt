@@ -9,6 +9,12 @@ import org.json.JSONArray
  * 角色：每个角色有自己的“事实记忆”和对话记录，铁律（用户亲手写的规则）所有角色共用。
  * 露米（lumi）沿用老文件名，所以老用户的数据不用搬。小G 只是换皮肤，和露米是同一个角色。
  */
+internal object AgentModel {
+    fun local(p: String?) = p?.startsWith("local:") == true
+    fun fileName(p: String?) = p?.takeIf { local(it) }?.removePrefix("local:")
+        ?.takeIf { it.matches(Regex("[A-Za-z0-9._-]+[.]gguf", RegexOption.IGNORE_CASE)) }
+}
+
 object Characters {
     const val DEFAULT_ID = "lumi"
     private val ID_OK = Regex("^[a-z0-9]{1,16}$")

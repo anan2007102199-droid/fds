@@ -36,7 +36,7 @@ class LocalLlm(context: Context) {
         const val PKG = "app.fds.plugin.llm"
         private const val CLS = "app.fds.plugin.llm.LlmService"
         /** 插件装了没有。 */
-        fun installed(c: Context): Boolean = try { c.packageManager.getPackageInfo(PKG, 0); true } catch (e: Exception) { false }
+        fun installed(c: Context): Boolean = try { c.packageManager.getPackageInfo(PKG, 0); c.packageManager.checkSignatures(c.packageName, PKG) == android.content.pm.PackageManager.SIGNATURE_MATCH } catch (e: Exception) { false }
         const val MISSING = "本地模型需要先安装「FDS 本地模型插件」（在 FDS 发布页下载）。其他功能不受影响。"
     }
 
@@ -74,7 +74,9 @@ class LocalLlm(context: Context) {
     /** Loads the model if it is not already loaded (takes a while the first time). Throws on failure. */
     @Synchronized
     fun ensureLoaded(path: String) {
+        if (!installed(app)) throw IllegalStateException(MISSING)
         if (loadedPath == path && service != null) return
+        loadedPath = null
         val f = File(path)
         val uri = androidx.core.content.FileProvider.getUriForFile(app, app.packageName + ".fileprovider", f)
         // 只把这一个模型文件的「只读」权限给插件

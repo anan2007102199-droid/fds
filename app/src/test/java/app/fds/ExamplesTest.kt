@@ -4,6 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ExamplesTest {
+    @Test fun agentLocalBinding() {
+        assertEquals("a.GGUF", AgentModel.fileName("local:a.GGUF"))
+        assertEquals(true, AgentModel.local("local:../bad.gguf"))
+        for (invalid in listOf(null, "web", "deepseek", "local:", "local:../bad.gguf", "local:x.bin", "local:/bad.gguf"))
+            assertEquals(null, AgentModel.fileName(invalid))
+    }
+
     private val list = listOf(
         Examples.Ex(1, "开一局文字游戏", "（灯光暗下）欢迎来到雾港……"),
         Examples.Ex(2, "帮我写一封请假邮件", "您好，我因……"),

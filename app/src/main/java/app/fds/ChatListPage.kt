@@ -75,7 +75,7 @@ fun ChatListPage(busy: Boolean, onOpen: (String) -> Unit, onOpenGroup: (String) 
             val last = try { store?.view()?.lastOrNull() } catch (e: Throwable) { null }
             val p = Characters.providerOf(c, id)
             ChatList.Row(id, Characters.nameOf(c, id), ChatList.preview(last?.answer), last?.timeMs,
-                when { p == null -> ""; p == "web" -> "网页版"; p.startsWith("web:") -> WebBrains.name(c, p.removePrefix("web:")) + " 网页版"; else -> Providers.byId(p).name.substringBefore("（") })
+                when { p == null -> ""; AgentModel.local(p) -> "本地 · " + (AgentModel.fileName(p) ?: "需重选"); p == "web" -> "网页版"; p.startsWith("web:") -> WebBrains.name(c, p.removePrefix("web:")) + " 网页版"; else -> Providers.byId(p).name.substringBefore("（") })
         })
     }
     Column(Modifier.fillMaxSize()) {
@@ -256,7 +256,7 @@ fun AgentSettings(id: String, onDone: () -> Unit) {
     fun apply() {
         if (id == Characters.activeId(prefs)) try { app.core.persona.useCharacter(c, id) } catch (e: Throwable) { }
     }
-    fun provName(p: String?) = when { p == null -> "跟随默认"; p == "web" -> "网页版（跟随默认网站）"; p.startsWith("web:") -> "网页版 · " + WebBrains.name(c, p.removePrefix("web:")); else -> Providers.ALL.firstOrNull { it.id == p }?.name?.substringBefore("（") ?: p }
+    fun provName(p: String?) = when { p == null -> "跟随默认"; AgentModel.local(p) -> "本地 · " + (AgentModel.fileName(p) ?: "需重选"); p == "web" -> "网页版（跟随默认网站）"; p.startsWith("web:") -> "网页版 · " + WebBrains.name(c, p.removePrefix("web:")); else -> Providers.ALL.firstOrNull { it.id == p }?.name?.substringBefore("（") ?: p }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.clickable { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { AgentDot(name, 56, id) }
@@ -304,17 +304,12 @@ fun AgentSettings(id: String, onDone: () -> Unit) {
                 if (AgentAvatars.has(c, id)) TextButton(onClick = { AgentAvatars.clear(c, id); sheet = "" }) { Text("恢复默认") }
             } },
             confirmButton = { TextButton(onClick = { sheet = "" }) { Text("关闭") } })
-        "ai" -> AlertDialog(onDismissRequest = { sheet = "" }, title = { Text("用哪家 AI") },
-            text = { Column {
-                val all = listOf<String?>(null, "web") + WebBrains.readySites(c).map { "web:" + it.first } + keyed.map { it.id }
-                for (o in all) Row(Modifier.fillMaxWidth().clickable { prov = o; Characters.setProvider(c, id, o); apply(); sheet = "" }
-                    .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(prov == o, { prov = o; Characters.setProvider(c, id, o); apply(); sheet = "" })
-                    Text(provName(o))
-                }
-                if (keyed.isEmpty()) Text("还没接入任何 AI 的钥匙，去「我的 → 钥匙钱包」加一把", style = MaterialTheme.typography.bodySmall)
-            } },
-            confirmButton = { TextButton(onClick = { sheet = "" }) { Text("关闭") } })
+        "ai" -> AgentModelPicker(prov, keyed.map { it.id }, ::provName, { sheet = "" }) { value ->
+            prov = value
+            Characters.setProvider(c, id, value)
+            apply()
+            sheet = ""
+        }
         "habit" -> AlertDialog(onDismissRequest = { sheet = "" }, title = { Text("说话做事") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OptionRow("语气", Options.TONES, tone) { tone = it; ps.tone = it; apply() }
@@ -337,9 +332,27 @@ fun AgentSettings(id: String, onDone: () -> Unit) {
             dismissButton = { TextButton(onClick = { sheet = "" }) { Text("关闭") } })
         "ex" -> AlertDialog(onDismissRequest = { sheet = "" }, title = { Text("范例") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("你满意的回答。它做事时会带上最相关的几段，换了哪家 AI 都照这个风格。在聊天里点回答下面的「☆ 存为范例」就能加。",
-                    style = MaterialTheme.typography.bodySmall)
-                for (e in Examples.all(c, id).reversed()) Column(Modifier.padding(top = 8.dp)) {
+                var question by remember(id) { mutableStateOf("") }
+                var answer by remember(id) { mutableStateOf("") }
+                var notice by remember(id) { mutableStateOf("") }
+                val samples = remember(id, kbVer) { Examples.all(c, id) }
+                Text("已保存 ${samples.size} / ${Examples.MAX} 组。范例用于回答参考，不改变模型权重。选择云端时，相关范例可能随请求发给服务商。", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(question, { question = it.take(Examples.MAX_Q) }, label = { Text("示例问题") },
+                    maxLines = 3, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(answer, { answer = it.take(Examples.MAX_A) }, label = { Text("希望它怎样回答") },
+                    maxLines = 6, modifier = Modifier.fillMaxWidth())
+                Button(enabled = question.isNotBlank() && answer.isNotBlank() && samples.size < Examples.MAX, onClick = {
+                    try {
+                        Examples.add(c, id, question.trim(), answer.trim())
+                        question = ""
+                        answer = ""
+                        kbVer++
+                        notice = "已保存到当前智能体"
+                    } catch (_: Exception) { notice = "保存失败，请检查存储空间" }
+                }) { Text("保存范例") }
+                if (samples.size >= Examples.MAX) Text("范例已满，请先移除不需要的记录。")
+                if (notice.isNotBlank()) Text(notice, style = MaterialTheme.typography.bodySmall)
+                for (e in samples.reversed()) Column(Modifier.padding(top = 8.dp)) {
                     Text("问：" + e.q.take(60), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(e.a.take(120), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     TextButton(onClick = { Examples.remove(c, id, e.time); kbVer++ }) { Text("移除") }
@@ -378,13 +391,13 @@ fun AgentSettings(id: String, onDone: () -> Unit) {
             var maxT by remember { mutableStateOf(ps.apiField("max_tokens")) }
             var extra by remember { mutableStateOf(ps.apiField("extra")) }
             val pv = prov ?: (prefs.getString("provider", "deepseek") ?: "deepseek")
-            val svc = if (pv == "web" || pv.startsWith("web:")) null else try { Providers.byId(pv) } catch (e: Throwable) { null }
+            val svc = if (AgentModel.local(pv) || pv == "web" || pv.startsWith("web:")) null else try { Providers.byId(pv) } catch (e: Throwable) { null }
             val probs = ApiParams.problems(temp, topP, maxT, extra, svc != null && !svc.openAiStyle)
             // 自定义服务的地址存在 custom_url，要显示实际会发到的域名
             val svcUrl = if (svc == null) "" else if (svc.id == Providers.CUSTOM)
                 (try { Providers.chatUrl(prefs.getString("custom_url", "")?.trim().orEmpty()) } catch (e: Throwable) { "" }) else svc.url
             val svcHost = (try { java.net.URI(svcUrl).host } catch (e: Exception) { null }) ?: svcUrl.ifBlank { "未设置地址" }
-            val dest = if (svc == null) "网页版" else svc.name.substringBefore("（") + "（" + svcHost + "），模型：" + model.ifBlank { "默认" }
+            val dest = if (AgentModel.local(pv)) "本地推理，不使用云端 API 参数" else if (svc == null) "网页版" else svc.name.substringBefore("（") + "（" + svcHost + "），模型：" + model.ifBlank { "默认" }
             AlertDialog(onDismissRequest = { sheet = "" }, title = { Text("开发者模式") },
                 text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

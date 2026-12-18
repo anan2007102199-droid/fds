@@ -370,7 +370,21 @@ class AgentRunner(
         }
         if (!task.startsWith(Checkpoint.RESUME_TAG)) TaskOutputs.clear()
         // 1.9.196：当前智能体指定了用哪家 AI（且有钥匙）就用那家
-        val charRaw = try { Characters.providerOf(core.appContext, Characters.activeId(prefs)) } catch (e: Throwable) { null }
+        val charRaw = try { Characters.providerOf(core.appContext, Characters.activeId(prefs)) } catch (e: Exception) {
+            onDone("无法读取智能体模型设置，请重新选择。")
+            return false
+        }
+        if (AgentModel.local(charRaw)) {
+            relayTo = null
+            forceWeb = false
+            forceSite = null
+            val name = AgentModel.fileName(charRaw)
+            if (name == null) {
+                onDone("请重新选择本地 GGUF 文件。")
+                return false
+            }
+            return startLocal(task, onEvent, onDone, name)
+        }
         forceWeb = charRaw == "web" || charRaw?.startsWith("web:") == true
         forceSite = charRaw?.takeIf { it.startsWith("web:") }?.substringAfter("web:")?.takeIf { it.isNotBlank() }
         // 1.9.211：当前智能体开发者模式里配的 API 参数
@@ -1532,9 +1546,20 @@ class AgentRunner(
     }
 
     /** Runs the task with the imported local model: nothing leaves the phone. It can use a short list of basic tools. */
-    private fun startLocal(task: String, onEvent: (String) -> Unit, onDone: (String) -> Unit): Boolean {
+    private fun startLocal(task: String, onEvent: (String) -> Unit, onDone: (String) -> Unit, bound: String? = null): Boolean {
         core.spawn.launcher = null
-        val file = localModelFile()
+        val agentId = Characters.activeId(prefs)
+        val file = if (bound == null) localModelFile() else core.localModelsDir()?.let {
+            java.io.File(it, bound).takeIf { f -> f.isFile }
+        }
+        if (bound != null && file == null) {
+            onDone("找不到 $bound，请重新导入或换一个模型。本次没有切换到云端。")
+            return false
+        }
+        if (!app.fds.local.LocalLlm.installed(core.appContext)) {
+            onDone("请安装与 FDS 同签名的本地模型插件。没有切换到云端。")
+            return false
+        }
         if (file == null) {
             onDone(Lines.noLocal())
             return false
@@ -1578,7 +1603,9 @@ class AgentRunner(
                 onEvent("本地模型思考中…（第一次要先加载模型，会慢一些）")
                 try { TaskConsole.setWait("本地模型（手机上算，可能要几分钟）") } catch (e: Exception) { }
                 core.localLlm.ensureLoaded(file.absolutePath)
-                val raw = loop.run(task, emptyList())
+                val examples = Examples.pick(task, Examples.all(core.appContext, agentId), 1)
+                val history = examples.flatMap { listOf(msg("user", it.q.take(240)), msg("assistant", it.a.take(480))) }
+                val raw = loop.run(task, history)
                 val parsed = Emotions.parse(raw.ifBlank { "……" })
                 lastEmotion = parsed.second
                 MemoryTags.parse(parsed.first).also { lastTags = it.second }.first
