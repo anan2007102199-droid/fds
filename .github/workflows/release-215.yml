@@ -1,0 +1,31 @@
+name: Publish verified FDS 1.9.215
+on: workflow_dispatch
+permissions:
+  contents: write
+concurrency: fds-215-public
+jobs:
+  publish:
+    if: github.repository == 'anan2007102199-droid/fds' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APK: FDS-1.9.215.apk
+      HASH: 0fd16a7ecd1c523152c426f2d8cc3f76172b920e4b9dffc5574be88c27fb73a1
+      SOURCE: 6c42e33cab17da6cc51659baf7544c620668f469
+    steps:
+      - name: Match single verified draft and publish
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/releases"
+          gh api "$api" | jq -e '[.[]|select(.tag_name=="v1.9.215")] | select(length==1) | .[0] | select(.draft and (.prerelease|not) and .target_commitish==env.SOURCE and (.assets|length)==1 and .assets[0].name==env.APK and (.body|contains(env.HASH)) and (.body|contains("无法直接覆盖")))' > draft.json
+          id=$(jq -r .id draft.json)
+          asset=$(jq -r '.assets[0].id' draft.json)
+          gh api -H 'Accept: application/octet-stream' "$api/assets/$asset" > staged.apk
+          echo "$HASH  staged.apk" | sha256sum -c
+          gh api -X PATCH "$api/$id" -F draft=false --jq .html_url
+      - name: Confirm public download
+        run: |
+          set -euo pipefail
+          curl --retry 5 --retry-all-errors -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.9.215/$APK" -o public.apk
+          echo "$HASH  public.apk" | sha256sum -c
