@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -349,12 +350,17 @@ object UndoLog {
      * 撤回一条（连同它同一组的）：原来有的文件恢复成改之前；原来没有的（AI 新建的）就删掉。
      * 动手前先把现在的样子备份成一组新记录——撤回本身也能再撤回。
      */
-    fun undo(ctx: Context, id: Int): String = synchronized(lock) {
+    fun undo(ctx: Context, id: Int): String = undoGroup(ctx, id, emptySet())
+
+    private fun undoGroup(ctx: Context, id: Int, pending: Set<Int>): String = synchronized(lock) {
         val e0 = load(ctx).firstOrNull { it.id == id } ?: return "没有这条记录"
         if (e0.undone) return "这条已经撤回过了"
         val members = load(ctx).filter { it.group == e0.group && !it.undone }.sortedByDescending { it.id }
         if (members.any { !matchesCreated(ctx, it) }) return "新建文件已变化或权限失效，未撤回"
-        val keep = members.map { it.id }.toSet()
+        if (pending.isNotEmpty() && members.any { it.id !in pending }) return "改动组已变化，请重新核对"
+        if (members.any { it.existed && !bakDir(ctx, it.id).isDirectory && !bak(ctx, it.id).isFile })
+            return "缺少备份，已停止撤回"
+        val keep = pending + members.map { it.id }
         // 先把这一组里每个文件现在的样子备份成同一组（给「再撤回」用）
         var g: Int? = null
         for (m in members.distinctBy { it.path }) try {
@@ -403,11 +409,21 @@ object UndoLog {
     }
 
     /** 把上个任务里的改动从新到旧全部撤回（同一个文件改了多次，最后会回到任务开始前的样子）。 */
-    fun undoTask(ctx: Context): String {
-        val list = taskEntries(ctx).sortedByDescending { it.id }
-        if (list.isEmpty()) return "上个任务没有可撤回的改动"
-        val msgs = list.map { undo(ctx, it.id) }
-        return "撤回了 " + list.size + " 处改动：" + msgs.distinct().take(6).joinToString("；")
+    fun undoTask(ctx: Context): String = rollback(ctx, null).message
+
+    internal fun rollback(ctx: Context, expected: Set<Int>?): RollbackResult = synchronized(lock) {
+        try {
+            val entries = taskEntries(ctx).sortedByDescending { it.id }
+            val groups = entries.map { it.id to it.group }
+            TaskRollback.run(groups, expected ?: entries.map { it.id }.toSet()) { id, pending ->
+                val message = undoGroup(ctx, id, pending)
+                val group = entries.first { it.id == id }.group
+                val saved = readIndex(ctx).filter { it.undone }.map { it.id }.toSet()
+                if (entries.all { it.group != group || it.id in saved }) null else message
+            }
+        } catch (e: Exception) {
+            RollbackResult(false, "撤回中断，请核对文件：" + (e.message ?: "无法读取备份"))
+        }
     }
 
     fun describe(e: Entry): String {
@@ -480,7 +496,7 @@ fun UndoPanel() {
         if (msg.isNotEmpty()) Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         var lim by remember { mutableStateOf(UndoLog.limitMb(context)) }
         Text("备份上限（一次最多备份多大）：手机还剩 " + (UndoLog.freeBytes(context) / (1024L * 1024 * 1024)) + "GB。自动模式总计最多 2GB，至少留出 1GB。", style = MaterialTheme.typography.bodySmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             for ((v, label) in UndoLog.LIMIT_CHOICES) TextButton(onClick = {
                 if (lim != v) confirm.ask("备份上限改为「$label」？", if (v == 0L) "关闭后不再保存撤回备份。手机文件覆盖时仍会尝试把旧版放进回收站。" else "超过该大小不保留撤回备份，覆盖手机文件时会尝试改用回收站。") {
                     UndoLog.setLimitMb(context, v); lim = v; done(context, "备份上限已改为：" + label)
@@ -489,10 +505,11 @@ fun UndoPanel() {
                 Text(if (lim == v) "✓$label" else label)
             }
         }
-        val taskN = remember(tick) { UndoLog.taskEntries(context).size }
+        val taskIds = remember(tick) { UndoLog.taskEntries(context).map { it.id }.toSet() }
+        val taskN = taskIds.size
         if (taskN > 0) androidx.compose.material3.Button(onClick = {
-            confirm.ask("撤回上个任务的全部改动？", "共 $taskN 处。撤回后也能再撤回回来。") {
-                msg = try { UndoLog.undoTask(context) } catch (x: Throwable) { "撤回失败：" + (x.message ?: "") }; done(context, msg.take(60)); tick++
+            confirm.ask("撤回上个任务的全部改动？", "共 $taskN 处。将恢复旧内容，并删除任务新建的文件。遇到失败会停止。") {
+                msg = UndoLog.rollback(context, taskIds).message; done(context, msg.take(60)); tick++
             }
         }) {
             Text("撤回上个任务的全部改动（$taskN 处）")
@@ -502,7 +519,13 @@ fun UndoPanel() {
             for (e in list) Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(UndoLog.describe(e), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 if (e.undone) Text("已撤回", style = MaterialTheme.typography.bodySmall)
-                else TextButton(onClick = { msg = try { UndoLog.undo(context, e.id) } catch (x: Throwable) { "撤回失败：" + (x.message ?: "") }; tick++ }) { Text("撤回") }
+                else TextButton(onClick = {
+                    val count = list.count { it.group == e.group && !it.undone }
+                    confirm.ask("撤回这组改动？", "共 $count 处，将恢复旧内容或删除新建文件。\n" + UndoLog.describe(e)) {
+                        msg = try { UndoLog.undo(context, e.id) } catch (x: Exception) { "撤回失败：" + (x.message ?: "") }
+                        tick++
+                    }
+                }) { Text("撤回") }
             }
         }
     }

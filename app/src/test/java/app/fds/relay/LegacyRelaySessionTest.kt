@@ -7,6 +7,30 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class LegacyRelaySessionTest {
+    @Test fun mediumReadersRequireExplicitScopedApproval() {
+        val lease = LegacyRelaySession()
+        fun key(id: String, epoch: Long) = RelayLogic.grantKey(epoch, id,
+            RelayLogic.screenScope(id, true, true, true, true))
+        val read = key("screen.read", 1)
+        try {
+            assertTrue(lease.needsApproval(RelayLogic.Ask.SESSION, read))
+            lease.remember(read) {}
+            assertFalse(lease.needsApproval(RelayLogic.Ask.SESSION, read))
+            assertTrue(lease.needsApproval(RelayLogic.Ask.SESSION, key("screen.elements", 1)))
+            assertTrue(lease.needsApproval(RelayLogic.Ask.SESSION, key("screen.read", 2)))
+            assertTrue(lease.needsApproval(RelayLogic.Ask.EACH, read))
+        } finally { lease.revoke() }
+        assertTrue(lease.needsApproval(RelayLogic.Ask.SESSION, read))
+        for (id in listOf("screen.read", "screen.elements")) {
+            assertNotNull(RelayLogic.screenScope(id, true, true, true, true))
+            assertNull(RelayLogic.screenScope(id, false, true, true, true))
+            assertNull(RelayLogic.screenScope(id, true, false, true, true))
+            assertNull(RelayLogic.screenScope(id, true, true, false, true))
+            assertNull(RelayLogic.screenScope(id, true, true, true, false))
+        }
+        for (id in listOf("screen.tap", "screen.capture", "gh.push", "other"))
+            assertNull(RelayLogic.screenScope(id, true, true, true, true))
+    }
     @Test fun repeatEditsShareOnlyTheApprovedGroupAndScope() {
         val session = LegacyRelaySession()
         fun key(id: String, scope: String = "repos/fds/", epoch: Long = 1L) =

@@ -128,6 +128,16 @@ object RelayLogic {
         }
     }
 
+    // Both screen readers are MEDIUM. A grant is per reader, never shared with taps or screenshots.
+    internal fun screenScope(id: String, full: Boolean, readOnly: Boolean, medium: Boolean, never: Boolean): String? {
+        if (!full || !readOnly || !medium || !never) return null
+        return when (id) {
+            "screen.read" -> "读取当前屏幕文字（切换应用后仍有效）"
+            "screen.elements" -> "读取当前屏幕控件（切换应用后仍有效）"
+            else -> null
+        }
+    }
+
     enum class Ask { AUTO, SESSION, EACH }
 
     // Only group an already eligible session scope. Keep reads separate from edits.

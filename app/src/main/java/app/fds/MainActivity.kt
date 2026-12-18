@@ -451,16 +451,17 @@ fun HomeScreen(
         }
     }
 
-    fun runAi() {
+    fun runAi(resume: String? = null, provider: String? = null): Boolean {
         val ui = Handler(Looper.getMainLooper())
-        val task = goal
+        val task = resume ?: goal
         if (runner.running) {
             // 后台还在做上一个任务：不要再开新的，也不要把它当成失败
             aiRunning = true
             if (lastTask.isEmpty()) lastTask = runner.currentGoal
             android.widget.Toast.makeText(context, "AI 还在做：" + runner.currentGoal.take(30) + "。看“执行中”卡片，或先停止它", android.widget.Toast.LENGTH_LONG).show()
-            return
+            return false
         }
+        if (provider != null) runner.relayTo = provider
         val started = runner.start(
             task = task,
             onEvent = { line -> ui.post { addLog(line) } },
@@ -473,10 +474,13 @@ fun HomeScreen(
         )
         if (started) {
             lastTask = task
-            goal = ""
+            if (resume == null) goal = ""
             aiRunning = true
             aiAnswer = ""
+        } else if (provider != null && runner.relayTo == provider) {
+            runner.relayTo = null
         }
+        return started
     }
 
     // 系统返回键：先关二级页面，再从其它标签回首页，最后才退出 App
@@ -767,11 +771,22 @@ fun HomeScreen(
                                 val risky = app.fds.Checkpoint.sideEffects(u)
                                 if (risky.isNotEmpty()) Text("已做过的有副作用的步骤：" + risky.size + " 个，继续时不会重复", style = MaterialTheme.typography.bodySmall)
                                 if (u.pending.isNotBlank()) Text("中断时正在执行：" + u.pending + "。不确定是否完成，继续时会先检查，不直接重做。", style = MaterialTheme.typography.bodySmall)
-                                val undoN = remember(u) { try { UndoLog.taskEntries(context).size } catch (e: Throwable) { 0 } }
+                                val confirm = rememberConfirm()
                                 var undoMsg by remember(u) { mutableStateOf("") }
+                                var undoTick by remember(u) { mutableStateOf(0) }
+                                val undoIds = remember(u, undoTick) { UndoLog.taskEntries(context).map { it.id }.toSet() }
+                                val undoN = undoIds.size
+                                fun resumeTask(id: String? = null, name: String? = null) {
+                                    if (app.fds.Checkpoint.load(prefs) != u) {
+                                        undoMsg = "任务状态已变化，请重新打开行动页"
+                                        return
+                                    }
+                                    gone = runAi(app.fds.Checkpoint.resumePrompt(u, name), id)
+                                    if (!gone) undoMsg = "未能启动，已保留进度，请稍后重试"
+                                }
                                 if (undoMsg.isNotEmpty()) Text(undoMsg, style = MaterialTheme.typography.bodySmall)
                                 Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                    TextButton(onClick = { goal = app.fds.Checkpoint.resumePrompt(u); gone = true; runAi() }) { Text("继续") }
+                                    TextButton(onClick = { resumeTask() }) { Text("继续") }
                                     var relayMenu by remember { mutableStateOf(false) }
                                     Box {
                                         TextButton(onClick = { relayMenu = true }) { Text("换个 AI 继续") }
@@ -784,20 +799,34 @@ fun HomeScreen(
                                             for ((id, name) in targets) {
                                                 DropdownMenuItem(text = { Text(name + if (name == u.by) "（上次用的）" else "") }, onClick = {
                                                     relayMenu = false
-                                                    runner.relayTo = id
-                                                    goal = app.fds.Checkpoint.resumePrompt(u, name)
-                                                    gone = true
-                                                    runAi()
+                                                    resumeTask(id, name)
                                                 })
                                             }
                                         }
                                     }
-                                    TextButton(onClick = { app.fds.Checkpoint.clear(prefs); gone = true }) { Text("放弃") }
+                                    TextButton(onClick = {
+                                        confirm.ask("放弃上次任务？", "将清除恢复进度，保留已完成的文件改动。") {
+                                            if (!runner.running && app.fds.Checkpoint.load(prefs) == u) {
+                                                app.fds.Checkpoint.clear(prefs)
+                                                gone = true
+                                            } else undoMsg = "任务状态已变化，请重新打开行动页"
+                                        }
+                                    }) { Text("放弃") }
                                     if (undoN > 0) TextButton(onClick = {
-                                        undoMsg = try { UndoLog.undoTask(context) } catch (e: Throwable) { "撤回失败：" + (e.message ?: "") }
-                                        app.fds.Checkpoint.clear(prefs)
-                                        android.widget.Toast.makeText(context, undoMsg.take(80), android.widget.Toast.LENGTH_LONG).show()
-                                        gone = true
+                                        confirm.ask("撤回并放弃任务？", "将恢复旧内容或删除新建文件，共 $undoN 处。全部撤回后才清除恢复进度。") {
+                                            if (runner.running || app.fds.Checkpoint.load(prefs) != u) {
+                                                undoMsg = "任务状态已变化，请重新打开行动页"
+                                            } else {
+                                                val result = UndoLog.rollback(context, undoIds)
+                                                undoMsg = result.message
+                                                undoTick++
+                                                if (result.complete && !runner.running && app.fds.Checkpoint.load(prefs) == u) {
+                                                    app.fds.Checkpoint.clear(prefs)
+                                                    gone = true
+                                                    android.widget.Toast.makeText(context, undoMsg, android.widget.Toast.LENGTH_LONG).show()
+                                                }
+                                            }
+                                        }
                                     }) { Text("放弃并撤回改动（" + undoN + " 处）") }
                                 }
                             }

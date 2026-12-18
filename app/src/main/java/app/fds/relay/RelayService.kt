@@ -421,6 +421,7 @@ class RelayService : Service() {
         val epoch = grantEpoch.get()
         fun full() = Tiers.current(prefs) == Tiers.ALL
         val scope = RelayLogic.sessionScope(mapped, full(), d.risk == RiskLevel.LOW, d.approval == ApprovalMode.ALWAYS)
+            ?: RelayLogic.screenScope(mapped.toolId, full(), d.readOnly, d.risk == RiskLevel.MEDIUM, d.approval == ApprovalMode.NEVER)
         val grantKey = RelayLogic.grantKey(epoch, mapped.toolId, scope)
         fun active() = lease.live() && (scope == null || (full() && epoch == grantEpoch.get()))
         val mode = if (scope != null) RelayLogic.Ask.SESSION else RelayLogic.askMode(
@@ -432,7 +433,11 @@ class RelayService : Service() {
             if (!lease.live()) return false to "连接已失效"
             setStatus("等你确认：$summary")
             progress("approval")
-            val range = if (scope == null) "" else "范围：$scope\n本次连接允许：${RelayLogic.grantGroup(mapped.toolId)}。断开或更改权限后失效。\n"
+            val range = when {
+                scope != null -> "范围：$scope\n本次连接允许：${RelayLogic.grantGroup(mapped.toolId)}。断开或更改权限后失效。\n"
+                mode == RelayLogic.Ask.EACH -> "仅限这次操作，每次都需确认。\n"
+                else -> "仅限本次连接使用此工具。\n"
+            }
             val c = app.approver.askRelay("外部 AI · ${mapped.toolId}\n$range$summary", mode == RelayLogic.Ask.SESSION)
             if (!lease.live()) return false to "连接已失效"
             if (c == 0) {
