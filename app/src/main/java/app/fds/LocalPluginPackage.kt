@@ -10,11 +10,11 @@ import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
 internal object LocalPluginPackage {
-    const val VERSION = "1.0.1"
-    const val CODE = 2L
+    const val VERSION = "1.0.2"
+    const val CODE = 3L
     const val SIZE_LIMIT = 128L * 1024 * 1024
-    const val HASH = "d71a2e5845bf93c970033532b21ddd53de72b7eab3f4832ada89e2d2d20a2c3f"
-    private const val URL_APK = "https://github.com/sicufds/fds-releases/releases/download/llm-1.0.1/FDS-LLM-1.0.1.apk"
+    const val HASH = "ad3e89f8518386877a4f3d6e71e37fb38e1833f9b2538e27ed15ea1bd8eec89b"
+    private const val URL_APK = "https://github.com/sicufds/fds-releases/releases/download/llm-1.0.2/FDS-LLM-1.0.2.apk"
 
     fun digest(file: File): String {
         require(file.length() in 1..SIZE_LIMIT) { "插件大小异常" }
