@@ -47,7 +47,7 @@ jobs:
         if: inputs.sign
         env:
           IDENTITY: ${{ secrets.FDS_RELEASE_IDENTITY }}
-          PIN: PENDING_PUBLIC_CERTIFICATE
+          PIN: 2f18ec61bfc52f5a9403bd439b095a633674920cdd4e6199893d8c878a014646
         run: |
           set -euo pipefail
           umask 077
