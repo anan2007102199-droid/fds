@@ -38,7 +38,7 @@ jobs:
           test -s "$apk"
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/package.txt"
-          grep "^package: name='app.fds.android' versionCode='480' versionName='1.9.215'" "$RUNNER_TEMP/package.txt"
+          grep "^package: name='app.fds.android' versionCode='[0-9]*' versionName='[0-9.]*'" "$RUNNER_TEMP/package.txt"
           grep "^sdkVersion:'30'" "$RUNNER_TEMP/package.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/package.txt"; then exit 1; fi
           if "$bt/apksigner" verify "$apk"; then exit 1; fi

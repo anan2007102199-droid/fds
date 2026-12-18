@@ -17,7 +17,7 @@ import org.json.JSONObject
  * 仓库名默认用 [DEFAULT_REPO]，也可以在 prefs 的 "update_repo" 里改（格式 用户名/仓库名）。
  */
 object Updater {
-    const val DEFAULT_REPO = "anan2007102199-droid/fds"
+    const val DEFAULT_REPO = "sicufds/fds-releases"
 
     /** 国内直连 GitHub 常常超时：直连失败后依次试这些镜像前缀（也可在 prefs 的 "update_mirrors" 里自己填，逗号分隔）。 */
     val DEFAULT_MIRRORS = listOf("https://ghfast.top/", "https://gh-proxy.com/")

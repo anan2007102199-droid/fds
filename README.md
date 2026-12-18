@@ -27,9 +27,9 @@ FDS 是一个开源安卓应用。它不是又一个聊天 AI，而是给 AI 的
 
 ## 下载
 
-公开构建的单包版本在 [Releases](https://github.com/anan2007102199-droid/fds/releases) 发布，适用于 Android 11 及以上的 ARM64 手机。
+本仓库用于展示源码、测试和构建。请前往[正式版下载页](https://github.com/sicufds/fds-releases/releases/latest)获取 Android 11 及以上 ARM64 安装包。
 
-[历史版本](https://github.com/sicufds/fds-releases/releases) 使用独立更新渠道。签名不同时无法覆盖安装，卸载会删除应用本地数据。请先备份并确认可恢复，或在另一台手机上安装。
+1.9.215 用户可在应用内更新到 1.9.216，之后从分发仓库检查更新。旧签名用户无法直接覆盖安装，请先备份并确认可恢复。卸载会清除应用数据。
 
 ## 构建
 
