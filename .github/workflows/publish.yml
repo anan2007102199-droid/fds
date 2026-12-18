@@ -49,7 +49,8 @@ jobs:
           grep "^package: name='app.fds.android' " previous.txt
           test "$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" previous.txt)" -lt 480
           "$bt/apksigner" verify --min-sdk-version 30 --print-certs old.apk > old.cert
-          grep '^Signer #1 certificate SHA-256 digest:' old.cert | tee expected
+          cat old.cert
+          grep 'certificate SHA-256 digest:' old.cert | tee expected
           "$bt/apksigner" lineage --in old.apk --print-certs > old.lineage
           grep 'SHA-256 digest:' old.lineage
       - name: Sign with original key and preserve rotation history
