@@ -11,6 +11,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RelayLogicTest {
+    @Test fun fullControlScopesAreNarrowAndExplicit() {
+        fun scope(id: String, path: String = "repos/fds/app/Main.kt", full: Boolean = true,
+                  low: Boolean = true, always: Boolean = false) =
+            RelayLogic.sessionScope(RelayLogic.Mapped(id, buildJsonObject {
+                put("path", path)
+                put("repo", "owner/fds")
+            }), full, low, always)
+        assertEquals("repos/fds/", scope("code.write"))
+        assertEquals("repos/other/", scope("code.edit", "repos/other/file.kt"))
+        assertEquals("owner/fds", scope("gh.runs"))
+        assertNull(scope("code.write", full = false))
+        assertNull(scope("code.write", low = false))
+        assertNull(scope("code.write", always = true))
+        for (path in listOf("repos/fds/../other/key", "repos/fds//x", "files/test", "/repos/fds/a"))
+            assertNull(scope("code.read", path))
+        for (id in listOf("gh.push", "gh.dispatch", "root.shell", "code.exec", "code.rm",
+                "fs.delete", "screen.tap", "screen.type_text", "web.call", "unlisted"))
+            assertNull(scope(id))
+    }
+
     private val apps = listOf("设置" to "com.android.settings", "设置向导" to "com.x.wizard", "微信" to "com.tencent.mm")
 
     @Test

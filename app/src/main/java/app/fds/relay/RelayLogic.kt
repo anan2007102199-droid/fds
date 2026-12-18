@@ -107,6 +107,27 @@ object RelayLogic {
     /**
      * 怎么问你：AUTO = 不弹窗（只读、低风险）；SESSION = 问一次，可选“这次连接里不再问”；EACH = 每次都问。
      */
+    // Session grants always require a phone choice. Never use raw relay aliases as keys.
+    internal fun sessionScope(m: Mapped, full: Boolean, low: Boolean, always: Boolean): String? {
+        if (!full || !low || always) return null
+        fun arg(k: String) = (m.args[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        return when (m.toolId) {
+            "gh.runs", "gh.diff" -> arg("repo")?.takeIf {
+                it.matches(Regex("[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*"))
+            }
+            "code.read", "code.write", "code.edit" -> {
+                val parts = arg("path")?.split('/') ?: return null
+                if (parts.size < 3 || parts.first() != "repos" ||
+                    parts.any { it.isBlank() || it == "." || it == ".." ||
+                        it.contains('\\') || it.contains(':') || it.any { c -> c.isISOControl() } } ||
+                    !parts[1].matches(Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]*"))) return null
+                "repos/" + parts[1] + "/"
+            }
+            "screen.back", "screen.scroll" -> "屏幕导航"
+            else -> null
+        }
+    }
+
     enum class Ask { AUTO, SESSION, EACH }
 
     /** 你选了“总是允许这一类”的工具（存在手机上，重连、重启都还在；在“AI 连接”里可以收回）。 */

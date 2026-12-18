@@ -85,7 +85,7 @@ fun RelayCard(startOpen: Boolean = false) {
                 app.fds.TitleInfo(
                     "AI 连接" + (if (on) "（开）" else "（关）"),
                     "给这台手机一个入口地址。把地址加到任何支持“自定义连接器 / MCP”的 AI 里（比如 Claude），它就能用 FDS 的工具操作你的手机：读屏、点击、打开应用、文件、网页等。\n" +
-                        "外部连接不会继承本机完全控制。请核对每次授权的内容。地址等于钥匙，别发给别人。"
+                        "完全控制下，仓库文件读写、修改、查改动和构建进度可按范围授权到断开连接。每种操作首次可选仅一次。推送、发布、删除和执行脚本仍逐次确认。地址等于钥匙，别发给别人。"
                 )
                 if (on) Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

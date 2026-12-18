@@ -19,6 +19,7 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import app.fds.FdsApp
 import app.fds.SocialGuard
+import app.fds.Tiers
 import app.fds.core.tool.ApprovalMode
 import app.fds.core.tool.ErrorCodes
 import app.fds.core.tool.RiskLevel
@@ -98,6 +99,16 @@ class RelayService : Service() {
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var session: LegacyRelaySession? = null
+    private val grantEpoch = java.util.concurrent.atomic.AtomicLong()
+    private val tierListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key == "full_control" || key == "files_mode" || key.startsWith("allow_"))
+            grantEpoch.incrementAndGet()
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        getSharedPreferences("fds_prefs", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(tierListener)
+    }
     private val client = OkHttpClient.Builder()
         .pingInterval(25, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -134,6 +145,7 @@ class RelayService : Service() {
     }
 
     override fun onDestroy() {
+        getSharedPreferences("fds_prefs", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(tierListener)
         disconnect()
         if (running === this) running = null
         super.onDestroy()
@@ -405,31 +417,38 @@ class RelayService : Service() {
             log("拦下（用户的社交账号）：$summary")
             return false to SocialGuard.WHY
         }
-        val mode = RelayLogic.askMode(
+        val prefs = getSharedPreferences("fds_prefs", MODE_PRIVATE)
+        val epoch = grantEpoch.get()
+        fun full() = Tiers.current(prefs) == Tiers.ALL
+        val scope = RelayLogic.sessionScope(mapped, full(), d.risk == RiskLevel.LOW, d.approval == ApprovalMode.ALWAYS)
+        val grantKey = if (scope == null) mapped.toolId else "$epoch:${mapped.toolId}:$scope"
+        fun active() = lease.live() && (scope == null || (full() && epoch == grantEpoch.get()))
+        val mode = if (scope != null) RelayLogic.Ask.SESSION else RelayLogic.askMode(
             mapped.toolId, d.readOnly, d.risk == RiskLevel.LOW,
             d.approval == ApprovalMode.ALWAYS, false
         )
-        val needAsk = lease.needsApproval(mode, mapped.toolId)
+        val needAsk = lease.needsApproval(mode, grantKey)
         if (needAsk) {
             if (!lease.live()) return false to "连接已失效"
             setStatus("等你确认：$summary")
             progress("approval")
-            val c = app.approver.askRelay("外部 AI · ${mapped.toolId}\n$summary", mode == RelayLogic.Ask.SESSION)
+            val range = if (scope == null) "" else "本次连接授权范围：$scope 内的同一工具，断开或更改权限后失效。\n"
+            val c = app.approver.askRelay("外部 AI · ${mapped.toolId}\n$range$summary", mode == RelayLogic.Ask.SESSION)
             if (!lease.live()) return false to "连接已失效"
             if (c == 0) {
                 setStatus("已连上（上一步被你拒绝）")
                 log("你拒绝了：$summary")
                 return false to "用户在手机上拒绝了这个操作（或 60 秒没回应）。请停下来问用户，不要换个方法重试。"
             }
-            if (c == 2 && mode == RelayLogic.Ask.SESSION) lease.remember(mapped.toolId) {}
+            if (c == 2 && mode == RelayLogic.Ask.SESSION) lease.remember(grantKey) {}
             waitPopupGone()
         }
         if (!lease.live()) return false to "连接已失效"
         val requestId = UUID.randomUUID().toString()
         progress("running")
-        val first = core.coordinator.submitLegacyRelay(ToolCall(requestId, mapped.toolId, mapped.args), lease::live)
+        val first = core.coordinator.submitLegacyRelay(ToolCall(requestId, mapped.toolId, mapped.args), ::active)
         val res = if (first is ToolResult.PendingApproval) {
-            if (lease.live()) core.coordinator.approve(requestId) else core.coordinator.deny(requestId)
+            if (active()) core.coordinator.approve(requestId) else core.coordinator.deny(requestId)
         } else first
         if (!lease.live()) return false to "连接已失效"
         setStatus("已连上，等 AI 发指令")
