@@ -192,6 +192,20 @@ object Updater {
             }, done)
     }
 
+    fun confirmLocalPlugin(c: Context, file: File, done: (String) -> Unit) {
+        if (!c.packageManager.canRequestPackageInstalls()) {
+            requestInstallPermission(c)
+            return done("请允许 FDS 安装应用，返回后再点确认安装。")
+        }
+        app.fds.update.SensitiveConfirm.request(c, "安装本地模型插件",
+            "FDS 官方插件 " + LocalPluginPackage.VERSION + "，用于手机本地推理。确认后会再次核对 APK，最后由系统询问是否安装。", {
+                val target = freeze(c, file, null)
+                try { LocalPluginPackage.verify(c, target) }
+                catch (e: Exception) { target.delete(); throw e }
+                if (launchInstaller(c, target)) "已交给系统安装，完成后请重新打开模型选择页。" else "无法启动系统安装"
+            }, done)
+    }
+
     fun install(c: Context, f: File): Boolean = try {
         launchInstaller(c,freeze(c,f,null))
     } catch (_:Exception) { false }

@@ -63,16 +63,7 @@ internal fun AgentModelPicker(current: String?, keyed: List<String>, label: (Str
             Text("手机本地", Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.titleSmall)
             Text("只绑定当前智能体。模型不可用时暂停，不自动改用云端。", style = MaterialTheme.typography.bodySmall)
-            if (!installed) {
-                Text("缺少同签名的本地模型插件。可以先绑定，安装后再对话。", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = {
-                    try {
-                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                            android.net.Uri.parse("https://github.com/sicufds/fds-releases/releases/tag/llm-1.0.1")))
-                    } catch (_: Exception) { hint = "请用浏览器打开 FDS 发布仓库下载插件。" }
-                }) { Text("打开插件下载页") }
-            }
+            if (!installed) LocalPluginCard()
             if (missing) Text("原绑定文件已移除，请重新选择。", color = MaterialTheme.colorScheme.error)
             if (files.isEmpty()) Text("还没有模型，请导入 GGUF 文件。", Modifier.padding(top = 8.dp))
             files.forEach { f -> option("local:" + f.name,

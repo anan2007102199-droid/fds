@@ -201,12 +201,7 @@ fun ModelScreen(core: FdsCore, onBack: () -> Unit) {
     }
     CustomApiRow(core, panel == "custom", { panel = "" }) { refresh() }
     PopPanel(panel == "local", { panel = ""; refresh() }) {
-        // 1.9.191：本地模型拆成了单独的插件安装包
-        if (!app.fds.local.LocalLlm.installed(context)) Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.tertiaryContainer,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-            Text("本地模型的运行程序已拆成「FDS 本地模型插件」（约 35MB），不用本地模型就不用装。\n要用的话：到 FDS 发布页下载「FDS-LocalModel-Plugin.apk」安装，再回来导入模型。",
-                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
-        }
+        LocalPluginCard()
         LocalModelsCard(core) { refresh() }
     }
     PopPanel(panel == "ext", { panel = "" }) { ExtAbilityCard(core) }

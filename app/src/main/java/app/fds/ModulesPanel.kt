@@ -34,7 +34,9 @@ object ModuleCatalogView {
 @Composable
 fun ModulesPanel() {
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("模块", style = MaterialTheme.typography.titleLarge)
+        Text("插件与模块", style = MaterialTheme.typography.titleLarge)
+        LocalPluginCard()
+        Text("自制资料包", style = MaterialTheme.typography.titleMedium)
         Text("模块给 FDS 增加新本事：专业资料、范例、风格要求。可以自己做，也可以装别人做的。签名只证明是谁做的，不会给模块任何权限。",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         app.fds.modules.ModulesV2Section()
