@@ -5,7 +5,7 @@ on:
       sign:
         description: Sign and stage verified 1.9.215 to this repository
         type: boolean
-        default: false
+        default: true
 permissions:
   contents: read
   actions: read
