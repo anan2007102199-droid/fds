@@ -52,7 +52,7 @@ jobs:
     if: github.repository == 'anan2007102199-droid/fds' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -67,7 +67,10 @@ jobs:
           grep -Ex "native-code: 'arm64-v8a' *" package.txt
           v=$(sed -n "s/^package: name='app.fds.android' versionCode='[0-9]*' versionName='\([0-9.]*\)'.*/\1/p" package.txt)
           [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if [[ $v == 1.9.216 ]]; then grep -F "versionCode='481'" package.txt; fi
+          latest=$(curl -fsSL --retry 3 https://api.github.com/repos/sicufds/fds-releases/releases/latest | jq -r .tag_name)
+          [[ $latest =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$latest" != "v$v"
+          test "$(printf '%s\n' "$latest" "v$v" | sort -V | tail -1)" = "v$v"
           echo "V=$v" >> "$GITHUB_ENV"
           echo "APK=FDS-$v.apk" >> "$GITHUB_ENV"
       - name: Sign on isolated runner
@@ -96,26 +99,10 @@ jobs:
           "$BT/aapt" dump badging "$APK" > signed.txt
           cmp package.txt signed.txt
           sha256sum "$APK" | tee checksum
-      - name: Publish stable APK to distribution repository with one migration release
-        env:
-          BRIDGE_TOKEN: ${{ github.token }}
-          DIST_TOKEN: ${{ secrets.FDS_DISTRIBUTION_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [[ $V == 1.9.216 ]]; then
-            repo=$GITHUB_REPOSITORY
-            export GH_TOKEN="$BRIDGE_TOKEN"
-          else
-            repo=sicufds/fds-releases
-            export GH_TOKEN="${DIST_TOKEN:?Missing distribution token}"
-          fi
-          latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
-          [[ $latest =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$(printf '%s\n' "$latest" "v$V" | sort -V | tail -1)" = "v$V"
-          test "$latest" != "v$V"
-          printf '%s\n\n' '自 1.9.216 起从独立分发仓库检查更新。1.9.215 可直接升级。旧签名无法覆盖安装，请先备份，卸载会清除数据。' "源码 https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA" "签名 SHA-256 $(cat expected)" "$(cat checksum)" > notes
-          args=()
-          if [[ $repo == "$GITHUB_REPOSITORY" ]]; then args=(--target "$GITHUB_SHA"); fi
-          gh release create "v$V" "$APK" -R "$repo" "${args[@]}" --title "FDS $V" --notes-file notes --latest
-          curl -fsSL --retry 5 --retry-all-errors "https://github.com/$repo/releases/download/v$V/$APK" -o public.apk
-          cmp public.apk "$APK"
+      - name: Hand verified APK to distribution repository
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-fds-${{ github.sha }}
+          path: FDS-*.apk
+          if-no-files-found: error
+          retention-days: 30
