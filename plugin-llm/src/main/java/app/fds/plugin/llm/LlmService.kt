@@ -27,7 +27,7 @@ import org.nehuatl.llamacpp.LlamaHelper
  * 2 GEN   data.prompt=完整提示                               → 回 text / err
  * 3 STOP  立刻停止正在生成的这一次
  * 4 UNLOAD 释放内存
- * 不联网、不读写任何文件，只读 FDS 授权的那一个模型文件。
+ * 5 TRAIN 更新独立偏好分类器。只接收数值，不联网，不保存训练数据。
  */
 class LlmService : Service() {
     private val worker = Executors.newSingleThreadExecutor()
@@ -44,13 +44,16 @@ class LlmService : Service() {
             val what = msg.what
             when (what) {
                 3 -> { stop = true; try { helper?.stopPrediction() } catch (e: Throwable) { } }
-                1, 2, 4 -> worker.execute {
+                1, 2, 4, 5 -> worker.execute {
                     val out = Bundle()
                     try {
                         when (what) {
                             1 -> { load(data.getString("uri") ?: error("缺少模型地址")); out.putBoolean("ok", true) }
                             2 -> out.putString("text", gen(data.getString("prompt") ?: ""))
                             4 -> { unload(); out.putBoolean("ok", true) }
+                            5 -> out.putFloatArray("weights", PreferenceTrainer.update(
+                                requireNotNull(data.getFloatArray("features")),
+                                requireNotNull(data.getFloatArray("weights")), data.getInt("label", -1)))
                         }
                     } catch (e: Throwable) { out.putString("err", e.message ?: e.javaClass.simpleName) }
                     try { reply?.send(Message.obtain(null, what).also { it.data = out }) } catch (e: Throwable) { }

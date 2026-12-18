@@ -1591,7 +1591,8 @@ class AgentRunner(
             maxSteps = stepLimit(),
             maxSeconds = secondsLimit(),
             isCancelled = { cancelRequested },
-            systemPrompt = Prompts.buildLocal(core.persona),
+            systemPrompt = Prompts.buildLocal(core.persona) +
+                app.fds.local.StyleProfile(core.appContext, agentId, file.name).hint(task),
             onStep = { steps.add(it); checkpointStep(it) }
         )
         approver.reset()

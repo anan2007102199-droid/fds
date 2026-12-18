@@ -87,6 +87,22 @@ class LocalLlm(context: Context) {
         loadedPath = path
     }
 
+    fun canTrain() = installed(app) && runCatching {
+        app.packageManager.getPackageInfo(PKG, 0).longVersionCode >= 3L
+    }.getOrDefault(false)
+
+    fun train(features: FloatArray, weights: FloatArray, label: Int): FloatArray {
+        check(canTrain()) { "请更新本地模型插件至 1.0.2 或以上" }
+        val out = call(5, Bundle().apply {
+            putFloatArray("features", features)
+            putFloatArray("weights", weights)
+            putInt("label", label)
+        }, 15)
+        return requireNotNull(out.getFloatArray("weights")).also { w ->
+            check(w.size == 2048 && w.all { it in -8f..8f })
+        }
+    }
+
     fun generate(system: String, prompt: String): String =
         generateRaw(format.render(system, listOf("user" to prompt)))
 

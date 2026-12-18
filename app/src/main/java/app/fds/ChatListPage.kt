@@ -273,6 +273,11 @@ fun AgentSettings(id: String, onDone: () -> Unit) {
         SetRow("头像", if (AgentAvatars.version.intValue >= 0 && AgentAvatars.has(c, id)) "自己的图片" else "默认") { sheet = "avatar" }
         SetRow("名字", name) { sheet = "name" }
         SetRow("AI 模型", provName(prov)) { sheet = "ai" }
+        val learningModel = if (AgentModel.local(prov)) AgentModel.fileName(prov) else null
+        if (learningModel != null) {
+            SetRow("回答偏好", "在手机上训练") { sheet = "learn" }
+            if (sheet == "learn") LearningDialog(id, learningModel, app.core.localLlm) { sheet = "" }
+        }
         SetRow("对话偏好", Options.TONES[tone] + " · " + Options.LENGTHS[len] + " · " + Options.INITIATIVES[init]) { sheet = "habit" }
         SetRow("人设", style.ifBlank { "设定身份与性格" }) { sheet = "style" }
         HorizontalDivider(Modifier.padding(vertical = 6.dp))

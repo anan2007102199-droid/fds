@@ -388,7 +388,7 @@ private fun LocalModelsCard(core: FdsCore, onChanged: () -> Unit) {
     FdsCard {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { open = true }) {
             Column(Modifier.weight(1f)) {
-                TitleInfo("本地模型（不联网）", "把你下载的 .gguf 模型导入进来，在手机上运行，内容不发给任何服务器。小模型容易出错、速度慢；复杂任务建议用钥匙或网页版。")
+                TitleInfo("本地模型", "下载或导入 GGUF 模型，推理在手机上完成。给智能体单独选择本地模型后，可在它的设置里训练回答偏好。")
                 Text(selected?.let { "使用中：$it" } ?: "还没有导入", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -397,7 +397,10 @@ private fun LocalModelsCard(core: FdsCore, onChanged: () -> Unit) {
     }
     PopPanel(open, { open = false }) {
         PanelTitle("本地模型")
-        if (files.isEmpty()) Text("还没有导入模型。", style = MaterialTheme.typography.bodySmall)
+        StarterDownload(files, busy) {
+            files = LocalModels.list(context)
+            msg = "下载完成并通过校验，点「使用」选择模型。"
+        }
         for (f in files) {
             val arch = remember(f.name) { GgufInfo.architecture(f) }
             Text(f.name + "（" + (f.length() shr 20) + " MB）", style = MaterialTheme.typography.bodyMedium)
@@ -417,14 +420,16 @@ private fun LocalModelsCard(core: FdsCore, onChanged: () -> Unit) {
                         onChanged()
                     }) { Text("使用") }
                 }
+                val removeModel = rememberConfirm()
                 TextButton(onClick = {
-                    if (selected == f.name) {
+                    removeModel.ask("删除本地模型？", f.name + "\n绑定它的智能体将暂停本地回答。偏好数据会保留。") {
                         core.localLlm.unload()
-                        selected = null
+                        LocalModels.delete(context, f.name)
+                        files = LocalModels.list(context)
+                        selected = LocalModels.selectedName(context)
+                        msg = if (f.exists()) "删除失败，请稍后重试" else "已删除模型"
+                        onChanged()
                     }
-                    LocalModels.delete(context, f.name)
-                    files = LocalModels.list(context)
-                    onChanged()
                 }) { Text("删除") }
             }
         }

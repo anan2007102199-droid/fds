@@ -67,8 +67,8 @@ jobs:
           echo "BT=$bt" >> "$GITHUB_ENV"
           "$bt/aapt" dump badging candidate.apk > package.txt
           grep -Ex "native-code: 'arm64-v8a' *" package.txt
-          grep -F "package: name='app.fds.plugin.llm' versionCode='2' versionName='1.0.1'" package.txt
-          echo "APK=FDS-LLM-1.0.1.apk" >> "$GITHUB_ENV"
+          grep -F "package: name='app.fds.plugin.llm' versionCode='3' versionName='1.0.2'" package.txt
+          echo "APK=FDS-LLM-1.0.2.apk" >> "$GITHUB_ENV"
       - name: Sign on isolated runner
         env:
           IDENTITY: ${{ secrets.FDS_RELEASE_IDENTITY }}

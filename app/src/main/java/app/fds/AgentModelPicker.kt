@@ -56,7 +56,7 @@ internal fun AgentModelPicker(current: String?, keyed: List<String>, label: (Str
             }
         }
     }
-    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("用哪家 AI") },
+    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("选择 AI 模型") },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) {
             option(null, "使用「模型」页的默认设置")
             HorizontalDivider()
@@ -65,7 +65,10 @@ internal fun AgentModelPicker(current: String?, keyed: List<String>, label: (Str
             Text("只绑定当前智能体。模型不可用时暂停，不自动改用云端。", style = MaterialTheme.typography.bodySmall)
             if (!installed) LocalPluginCard()
             if (missing) Text("原绑定文件已移除，请重新选择。", color = MaterialTheme.colorScheme.error)
-            if (files.isEmpty()) Text("还没有模型，请导入 GGUF 文件。", Modifier.padding(top = 8.dp))
+            StarterDownload(files, busy) {
+                files = LocalModels.list(context)
+                hint = "校验通过，点选模型后可训练回答偏好。"
+            }
             files.forEach { f -> option("local:" + f.name,
                 android.text.format.Formatter.formatFileSize(context, f.length())) }
             OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy,

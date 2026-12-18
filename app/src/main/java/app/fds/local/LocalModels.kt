@@ -28,7 +28,8 @@ object LocalModels {
     }
 
     fun delete(context: Context, name: String) {
-        File(dir(context), name).delete()
+        val target = File(dir(context), name)
+        if (target.exists() && !target.delete()) return
         if (selectedName(context) == name) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("local_model").apply()
         }
