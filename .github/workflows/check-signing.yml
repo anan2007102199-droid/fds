@@ -1,0 +1,31 @@
+name: Check signing
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/check-signing.yml]
+permissions: {}
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+    - shell: bash
+      env:
+        B: ${{ secrets.KEYSTORE_BASE64 }}
+        S: ${{ secrets.KEYSTORE_PASSWORD }}
+        A: ${{ secrets.KEY_ALIAS }}
+        P: ${{ secrets.KEY_PASSWORD }}
+      run: |
+        umask 077
+        cd "$RUNNER_TEMP"
+        trap 'rm -f k t.apk*' EXIT
+        [[ -n "$B" && -n "$S" && -n "$A" && -n "$P" ]] || { echo "Missing secret"; exit 1; }
+        printf '%s' "$B"|tr -d '[:space:]'|base64 -d >k 2>/dev/null || { echo 'Invalid Base64'; exit 1; }
+        keytool -list -keystore k -storepass:env S &>/dev/null || { echo 'Check store and password'; exit 1; }
+        keytool -list -keystore k -storepass:env S -alias "$A" &>/dev/null || { echo 'Check alias'; exit 1; }
+        d=$(ls -d $ANDROID_HOME/build-tools/*|sort -V|tail -1)
+        echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.fds.probe"><uses-sdk android:minSdkVersion="30"/><application android:hasCode="false"/></manifest>' >AndroidManifest.xml
+        $d/aapt package -I "$ANDROID_HOME/platforms/android-35/android.jar" -M AndroidManifest.xml -F t.apk
+        $d/apksigner sign --min-sdk-version 30 --ks k --ks-pass env:S --key-pass env:P --ks-key-alias "$A" t.apk &>/dev/null || { echo 'Check key password and entry'; exit 1; }
+        $d/apksigner verify --min-sdk-version 30 --print-certs t.apk | grep 'certificate SHA-256 digest'
