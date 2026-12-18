@@ -58,6 +58,8 @@ jobs:
         with:
           name: unsigned-fds-${{ github.sha }}
       - name: Validate unsigned build
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mv app-release-unsigned.apk candidate.apk
@@ -67,7 +69,7 @@ jobs:
           grep -Ex "native-code: 'arm64-v8a' *" package.txt
           v=$(sed -n "s/^package: name='app.fds.android' versionCode='[0-9]*' versionName='\([0-9.]*\)'.*/\1/p" package.txt)
           [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          latest=$(curl -fsSL --retry 3 https://api.github.com/repos/sicufds/fds-releases/releases/latest | jq -r .tag_name)
+          latest=$(gh api repos/sicufds/fds-releases/releases/latest --jq .tag_name)
           [[ $latest =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$latest" != "v$v"
           test "$(printf '%s\n' "$latest" "v$v" | sort -V | tail -1)" = "v$v"
