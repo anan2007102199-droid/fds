@@ -105,7 +105,7 @@ internal fun SettingsPage(
     var showBench by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
     // 右上角小齿轮：进「设置」（以前叫工具箱，名字有歧义也难找）
-    PageHeader("我的", "AI 与钥匙、构建、隐私、帮助", "idle") {
+    PageHeader("我的", "模型、文件与设置", "idle") {
         androidx.compose.material3.FilledTonalIconButton(onClick = { onOpen("toolbox") }, modifier = Modifier.size(48.dp)) {
             androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Settings, contentDescription = "设置")
         }
@@ -156,10 +156,10 @@ internal fun SettingsPage(
     var showMods by remember { mutableStateOf(false) }
     var showStorage by remember { mutableStateOf(false) }
     collectSection("文件与数据", listOf(
-        Entry(I.List, "AI 做的文件", remember(showFiles) {
+        Entry(I.List, "我的文件", remember(showFiles) {
             val my = try { java.io.File(context.filesDir, "userfiles").listFiles()?.count { it.isFile } ?: 0 } catch (e: Throwable) { 0 }
             val ws = try { workspaceFiles(java.io.File(context.filesDir, "code_ws")).size } catch (e: Throwable) { 0 }
-            "我的文件 " + my + " 个 · 工作区 " + ws + " 个 · 打开、分享、存到下载"
+            "文件 $my 个 · 工作区 $ws 个"
         }) { showFiles = true },
         Entry(I.Edit, "直接改手机文件", "不复制到工作区，改前看差异，随时撤回") { showEdit = true },
         Entry(I.Refresh, "撤回改动与备份", remember(showUndo) {
@@ -177,7 +177,7 @@ internal fun SettingsPage(
     PopPanel(visible = showStorage, onDismiss = { showStorage = false }) { StorageCard() }
     collectSection("AI 模型", listOf(
         Entry(I.Lock, "钥匙钱包 · API 密钥", remember(showWallet) { "有 " + KeyWallet.load(context).size + " 把钥匙 · 切换、查余额、添加" }) { showWallet = true },
-        Entry(I.Star, "模型与接入方式", remember(showWallet) { try { currentAiLabel(context, (context.applicationContext as FdsApp).core) } catch (e: Throwable) { "" } }) { onOpen("model") },
+        Entry(I.Star, "AI 模型与接入", remember(showWallet) { try { currentAiLabel(context, (context.applicationContext as FdsApp).core) } catch (e: Throwable) { "" } }) { onOpen("model") },
         // 公测版关闭外部连接（只是入口，执行层由安全内核封锁）
         Entry(I.Send, "外部 AI 连接", remember { app.fds.relay.relaySummary(context) }) { onOpen("relay") },
         Entry(I.Person, "AI 团队", remember { teamLabel(context) }) { onOpen("team") },
@@ -186,7 +186,7 @@ internal fun SettingsPage(
     PopPanel(visible = showWallet, onDismiss = { showWallet = false }) { KeyWalletPanel() }
     PopPanel(visible = showUndo, onDismiss = { showUndo = false }) { UndoPanel() }
     // 1.9.97：原来行动页「更多」里的入口，按用途归到这里
-    collectSection("构建", listOf(
+    collectSection("工作流与开发", listOf(
         Entry(I.PlayArrow, "工作流", remember { app.fds.Workflows.load(context).size.let { if (it == 0) "把常做的事存成模板" else "$it 个模板" } }) { onOpen("wf") },
         Entry(I.Create, "我的工具", "AI 为你制作的小工具") { onOpen("webtools") },
         Entry(I.Share, "GitHub", remember { if (app.fds.core.ai.KeyVault(context).hasKey(app.fds.tools.dev.GitHub.SLOT)) "已连接" else "未连接" }) { onOpen("gh") },
@@ -194,7 +194,7 @@ internal fun SettingsPage(
         // 公测版关闭代码执行：不显示编程环境入口
         *(if (BuildConfig.FDS_PUBLIC_BETA) emptyArray<Entry>() else arrayOf(Entry(I.Build, "编程环境与开发模式", "代码检查、Python 扩展包，开发模式开关") { onOpen("env") }))
     ), "让 AI 做出能留下来的东西")
-    collectSection("手机与权限", listOf(
+    collectSection("手机控制", listOf(
         Entry(I.Lock, "高级权限", "Shizuku / Root") { onOpen("shizuku") },
         Entry(I.Lock, "控制权限与工具箱", "完全控制、应用黑白名单、文件访问") { onOpen("toolbox") },
         Entry(I.Build, "插件与工具", "本地推理、GGUF、社区模块与 .fdsmod") { showMods = true }
@@ -235,7 +235,41 @@ internal fun SettingsPage(
     PopPanel(visible = showBench, onDismiss = { showBench = false }) { BenchPanel() }
     PopPanel(visible = showCaps, onDismiss = { showCaps = false }) { CapabilityPanel() }
     PopPanel(visible = showCheck, onDismiss = { showCheck = false }) { SelfCheckPanel() }
-    for ((title, items, hint) in sections) EntryGroup(title, items, if (term.isEmpty()) hint else "")
+    var expanded by remember { mutableStateOf("") }
+    if (term.isNotEmpty()) {
+        for ((title, items) in sections) EntryGroup(title, items)
+    } else {
+        val favorites = listOf("AI 模型与接入", "插件与工具", "我的文件", "控制权限与工具箱")
+        val all = sections.flatMap { it.second }
+        EntryGroup("常用", favorites.mapNotNull { name -> all.firstOrNull { it.title == name } })
+        FdsCard {
+            for ((title, items) in sections) {
+                val rest = items.filterNot { it.title in favorites }
+                if (rest.isEmpty()) continue
+                val open = expanded == title
+                val label = when (title) {
+                    "AI 模型" -> "密钥、连接与记忆"
+                    "手机控制" -> "高级权限 · Shizuku / Root"
+                    "文件与数据" -> "文件编辑、备份与存储"
+                    else -> title
+                }
+                Row(Modifier.fillMaxWidth().clickable {
+                    if (rest.size == 1) rest.first().onClick()
+                    else expanded = if (open) "" else title
+                }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Text(if (open) "收起" else "›", color = MaterialTheme.colorScheme.primary)
+                }
+                if (open) for (item in rest) {
+                    Column(Modifier.fillMaxWidth().clickable { item.onClick() }.padding(start = 16.dp, top = 9.dp, bottom = 9.dp)) {
+                        Text(item.title, style = MaterialTheme.typography.bodyMedium)
+                        if (item.status.isNotBlank()) Text(item.status, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
     val look = matches("外观 主题 配色 皮肤")
     val updates = matches("版本 更新 公告 检查升级")
     val common = matches("常用 悬浮球 语音输入 长按")
@@ -245,23 +279,22 @@ internal fun SettingsPage(
     val clearMemory = matches("清空记忆")
     if (sections.isEmpty() && !listOf(permissions, look, updates, common, token, limits, appearance, clearMemory).any { it })
         Text("没有找到相关设置，试试更短的关键词。")
-    if (look) LookPicker()
+
     if (updates) FdsCard {
         UpdateCard()
         TextButton(onClick = { onOpen("notes") }) { Text("更新公告（看每个版本改了什么）") }
     }
+    var more by remember { mutableStateOf(false) }
+    if (term.isEmpty()) TextButton(onClick = { more = !more }) { Text(if (more) "收起设置" else "外观、悬浮球与更多设置") }
+    if (term.isEmpty() && !more) return
+    if (look) LookPicker()
     if (common) FdsCard {
         Text("常用", style = MaterialTheme.typography.titleMedium)
         // 1.9.193：陪伴移出常用设置，只在「可选功能」里开关；之后整个做成可下载模块
         SwitchRow("悬浮球（在别的应用里也能叫${PersonaStore.shown}）", ballOn) { onBall(it) }
         if (ballOn) SwitchRow("长按${PersonaStore.shown}说话（语音输入）", voiceOn) { onVoice(it) }
     }
-    var more by remember { mutableStateOf(false) }
-    if (term.isEmpty()) {
-    Text(if (more) "▴ 收起更多设置" else "▾ 更多设置（Hugging Face 令牌、任务限制、动画、系统状态、清空记忆）", style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { more = !more }.padding(vertical = 6.dp))
-    if (!more) return
-    }
+
     if (token) FdsCard {
         val vault = remember { app.fds.core.ai.KeyVault(context) }
         var hasHf by remember { mutableStateOf(vault.hasKey(app.fds.tools.ext.WebCallTool.HF_SLOT)) }

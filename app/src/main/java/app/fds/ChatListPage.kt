@@ -149,10 +149,27 @@ fun ChatListPage(busy: Boolean, onOpen: (String) -> Unit, onOpenGroup: (String) 
     if (creating) {
         var name by remember { mutableStateOf("") }
         var tpl by remember { mutableStateOf("blank") }
-        AlertDialog(onDismissRequest = { creating = false }, title = { Text("新智能体") },
+        var model by remember { mutableStateOf<String?>(null) }
+        var picking by remember { mutableStateOf(false) }
+        val providers = remember(picking) { Providers.ALL.filter {
+            (c.applicationContext as FdsApp).core.keyVault.hasKey(Providers.slot(it.id))
+        }.map { it.id } }
+        fun display(v: String?): String = when {
+            v == null -> "跟随默认"
+            AgentModel.local(v) -> AgentModel.fileName(v) ?: "本地模型"
+            v == "web" -> "默认网页"
+            v.startsWith("web:") -> WebBrains.name(c, v.removePrefix("web:"))
+            else -> Providers.ALL.firstOrNull { it.id == v }?.name ?: v
+        }
+        if (picking) AgentModelPicker(model, providers, ::display, { picking = false }) {
+            model = it
+            picking = false
+        } else AlertDialog(onDismissRequest = { creating = false }, title = { Text("新智能体") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(name, { name = it.take(30) }, label = { Text("名字") }, singleLine = true)
-                Text("从哪里开始培养（之后都能改）", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+                SetRow("AI 模型", display(model)) { picking = true }
+                Text("可下载本地小模型、导入 GGUF，或选择网页与 API。", style = MaterialTheme.typography.bodySmall)
+                Text("初始人设", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
                 for (x in AgentTemplates.ALL) Row(Modifier.fillMaxWidth().clickable { tpl = x.id }, verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(tpl == x.id, { tpl = x.id })
                     Column { Text(x.name); Text(x.blurb, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -161,6 +178,7 @@ fun ChatListPage(busy: Boolean, onOpen: (String) -> Unit, onOpenGroup: (String) 
             confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = {
                 val id = Characters.create(c, prefs, name, false)
                 if (id != null) {
+                    Characters.setProvider(c, id, model)
                     val x = AgentTemplates.byId(tpl)
                     val ps = PersonaStore(Characters.personaPrefs(c, id))
                     if (x.style.isNotEmpty()) ps.style = x.style

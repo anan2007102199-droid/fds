@@ -262,6 +262,9 @@ internal fun ChatPage(
                                 val exCtx = androidx.compose.ui.platform.LocalContext.current
                                 val exAgent = remember { Characters.activeId(exCtx.getSharedPreferences("fds_prefs", android.content.Context.MODE_PRIVATE)) }
                                 val q = ChatView.userText(t.task)
+                                if (i == turns.lastIndex && !running && AgentModel.local(Characters.providerOf(exCtx, exAgent))) {
+                                    androidx.compose.runtime.key(exAgent, t.timeMs) { ConsultAction(exAgent, q, t.answer) }
+                                }
                                 var saved by remember(t.timeMs) { mutableStateOf(Examples.has(exCtx, exAgent, q, t.answer)) }
                                 Text(if (saved) "★ 已存为范例" else "☆ 存为范例", style = MaterialTheme.typography.labelSmall,
                                     color = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,

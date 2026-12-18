@@ -18,15 +18,17 @@ internal fun StarterDownload(files: List<java.io.File>, importing: Boolean, done
     var job by remember { mutableStateOf<Job?>(null) }
     var mb by remember { mutableStateOf(0L) }
     var error by remember { mutableStateOf("") }
-    if (files.any { it.name == StarterModel.NAME }) return
+    val choices = StarterModel.Choice.values().filter { choice -> files.none { it.name == choice.file } }
+    if (choices.isEmpty() && job == null) return
     if (job == null) {
-        OutlinedButton(enabled = !importing, modifier = Modifier.fillMaxWidth(), onClick = {
+        Text("直接下载 · Qwen2.5", style = MaterialTheme.typography.titleSmall)
+        for (model in choices) OutlinedButton(enabled = !importing, modifier = Modifier.fillMaxWidth(), onClick = {
             error = ""
             mb = 0L
             job = scope.launch {
                 try {
                     withContext(Dispatchers.IO) {
-                        StarterModel.download(context) { size ->
+                        StarterModel.download(context, model) { size ->
                             ensureActive()
                             mb = size / 1_000_000L
                         }
@@ -37,7 +39,7 @@ internal fun StarterDownload(files: List<java.io.File>, importing: Boolean, done
                 catch (_: Exception) { error = "无法下载，请检查网络和可用空间，或导入 GGUF 文件。" }
                 finally { job = null }
             }
-        }) { Text("下载 Qwen2.5 0.5B · 491 MB") }
+        }) { Text(model.label) }
         Text("来自 Hugging Face · 建议使用 Wi-Fi，下载时请留在此页。", style = MaterialTheme.typography.bodySmall)
     } else {
         LinearProgressIndicator(Modifier.fillMaxWidth())
