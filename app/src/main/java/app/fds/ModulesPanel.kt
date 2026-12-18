@@ -34,15 +34,16 @@ object ModuleCatalogView {
 @Composable
 fun ModulesPanel() {
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("插件与模块", style = MaterialTheme.typography.titleLarge)
+        Text("插件与工具", style = MaterialTheme.typography.titleLarge)
         LocalPluginCard()
-        Text("社区扩展 · 资料包", style = MaterialTheme.typography.titleMedium)
-        Text("用 .fdsmod 分享资料、范例和提示模板。它是签名 ZIP 包，无需系统安装。仅支持纯文本，不加载脚本、原生库或 APK。",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         app.fds.modules.ModulesV2Section()
-        app.fds.modules.ModuleTrustSection()
         var makeOpen by remember { mutableStateOf(false) }
-        OutlinedButton(onClick = { makeOpen = true }) { Text("做一个资料模块") }
+        var trust by remember { mutableStateOf(false) }
+        Row {
+            TextButton(onClick = { trust = !trust }) { Text(if (trust) "收起作者" else "管理作者") }
+            TextButton(onClick = { makeOpen = true }) { Text("制作扩展") }
+        }
+        if (trust) app.fds.modules.ModuleTrustSection()
         if (makeOpen) app.fds.modules.ModuleMakerWizard(onClose = { makeOpen = false })
     }
 }

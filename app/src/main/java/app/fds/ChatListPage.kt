@@ -90,18 +90,21 @@ fun ChatListPage(busy: Boolean, onOpen: (String) -> Unit, onOpenGroup: (String) 
             }
         }
         var q by remember { mutableStateOf("") }
-        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-            androidx.compose.foundation.text.BasicTextField(q, { q = it }, singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                decorationBox = { inner -> if (q.isEmpty()) Text("🔍 搜索", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodyMedium); inner() })
+        val term = q.trim()
+        val previews = remember(tick, groups) { groups.map { it to Groups.messages(c, it.id).lastOrNull() } }
+        val matches = previews.filter { (g, last) ->
+            g.name.contains(term, true) || ChatList.preview(last?.text).contains(term, true)
         }
+        val chats = rows.filter { it.name.contains(term, true) || it.preview.contains(term, true) || it.provider.contains(term, true) }
+        OutlinedTextField(q, { q = it }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            placeholder = { Text("搜索名称、模型或最近消息") },
+            trailingIcon = { if (q.isNotEmpty()) TextButton(onClick = { q = "" }) { Text("清空") } })
+        if (busy) Text("任务进行中，结束后可切换对话", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            // 1.9.199：群聊排在前面
-            for (g in groups.filter { q.isBlank() || it.name.contains(q.trim(), true) }) {
-                val last = Groups.messages(c, g.id).lastOrNull()
+            if (term.isNotEmpty() && matches.isEmpty() && chats.isEmpty())
+                Text("没有匹配的对话", Modifier.padding(16.dp))
+            for ((g, last) in matches) {
                 Row(Modifier.fillMaxWidth().combinedClickable(onClick = { if (!busy) onOpenGroup(g.id) }, onLongClick = { groupMenu = g.id })
                     .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     AgentDot(g.name, 52, "group_" + g.id)
@@ -117,7 +120,7 @@ fun ChatListPage(busy: Boolean, onOpen: (String) -> Unit, onOpenGroup: (String) 
                     }
                 }
             }
-            for (r in rows.filter { q.isBlank() || it.name.contains(q.trim(), true) || it.preview.contains(q.trim(), true) }) {
+            for (r in chats) {
                 // QQ 风格：头像 + 名字/时间 + 一行预览；长按改设置
                 Row(Modifier.fillMaxWidth()
                     .combinedClickable(onClick = { if (!busy) onOpen(r.id) }, onLongClick = { editing = r.id })
@@ -269,20 +272,25 @@ fun AgentSettings(id: String, onDone: () -> Unit) {
         HorizontalDivider(Modifier.padding(vertical = 6.dp))
         SetRow("头像", if (AgentAvatars.version.intValue >= 0 && AgentAvatars.has(c, id)) "自己的图片" else "默认") { sheet = "avatar" }
         SetRow("名字", name) { sheet = "name" }
-        SetRow("用哪家 AI", provName(prov)) { sheet = "ai" }
-        SetRow("说话做事", Options.TONES[tone] + " · " + Options.LENGTHS[len] + " · " + Options.INITIATIVES[init]) { sheet = "habit" }
-        SetRow("专长", skill.ifBlank { "还没培养（点这里教它）" }) { sheet = "skill" }
+        SetRow("AI 模型", provName(prov)) { sheet = "ai" }
+        SetRow("对话偏好", Options.TONES[tone] + " · " + Options.LENGTHS[len] + " · " + Options.INITIATIVES[init]) { sheet = "habit" }
+        SetRow("人设", style.ifBlank { "设定身份与性格" }) { sheet = "style" }
+        HorizontalDivider(Modifier.padding(vertical = 6.dp))
+        SetRow("专长", skill.ifBlank { "设置擅长的任务" }) { sheet = "skill" }
         val kbFiles = remember(id, kbVer) { Knowledge.files(c, id) }
-        SetRow("资料库", if (kbFiles.isEmpty()) "还没喂（点这里放资料）" else kbFiles.size.toString() + " 份资料") { sheet = "kb" }
+        SetRow("资料库", if (kbFiles.isEmpty()) "添加参考文件" else kbFiles.size.toString() + " 份资料") { sheet = "kb" }
         val exList = remember(id, kbVer) { Examples.all(c, id) }
-        SetRow("范例", if (exList.isEmpty()) "还没有（在聊天里点回答下面的☆）" else exList.size.toString() + " 段") { sheet = "ex" }
-        SetRow("人设", style.ifBlank { "没写（点这里写）" }) { sheet = "style" }
+        SetRow("范例", if (exList.isEmpty()) "在聊天中收藏回答" else exList.size.toString() + " 段") { sheet = "ex" }
+        var advanced by remember(id) { mutableStateOf(false) }
+        SetRow("高级设置", if (advanced) "收起" else "开发者模式、工作区") { advanced = !advanced }
+        if (advanced) {
         SetRow("开发者模式", if (ps.devMode) "已开启" else "关") { sheet = "custom" }
         val ws = Workspaces.assigned(c, Workspaces.agentOfCharacter(id))
         SetRow("工作区", ws?.removePrefix("/storage/emulated/0/") ?: "还没有，它要用时会问你", null)
+        }
         if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-        if (id != Characters.DEFAULT_ID) {
+        if (advanced && id != Characters.DEFAULT_ID) {
             HorizontalDivider(Modifier.padding(vertical = 6.dp))
             Text("删除这个智能体", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.fillMaxWidth().clickable { sheet = "delete" }.padding(horizontal = 16.dp, vertical = 14.dp))

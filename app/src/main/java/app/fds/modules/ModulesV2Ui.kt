@@ -63,7 +63,7 @@ fun ModulesV2Section(gw: ModuleGateway = ModuleGateway.current) {
     var msg by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     DisposableEffect(gw) { val stop = gw.observe { snap = it }; onDispose { stop() } }
-    Text("扩展模块", style = MaterialTheme.typography.titleMedium)
+    Text("社区工具与资料", style = MaterialTheme.typography.titleMedium)
     if (!snap.ready) {
         Text("未启用。安全校验做好后，这里可以安装你自己或其他开发者做的模块。",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -81,7 +81,7 @@ fun ModulesV2Section(gw: ModuleGateway = ModuleGateway.current) {
         if (uri != null && ref != null) ModuleHost.export(ctx,ref,uri) { msg = it }
     }
     OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text("导入扩展包（.fdsmod / .zip）") }
-    Text("先核对完整指纹，在下方添加签名者，再选文件。验签后有 10 分钟可安装，安装后默认停用。", style = MaterialTheme.typography.bodySmall)
+    Text("首次导入请先在「管理作者」核对指纹并添加作者。验签后 10 分钟内安装，再手动启用。", style = MaterialTheme.typography.bodySmall)
     if (snap.items.isEmpty()) Text("还没有模块。", style = MaterialTheme.typography.bodySmall)
     for (it in snap.items) Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier.fillMaxWidth()) {
@@ -109,6 +109,9 @@ fun ModulesV2Section(gw: ModuleGateway = ModuleGateway.current) {
             val export = row.candidate ?: row.installed
             if (export != null) {
                 if (row.candidate != null) Text("待安装版本 " + export.ref.versionCode + " · " + export.title)
+                var sharing by remember(export.ref) { mutableStateOf(false) }
+                TextButton(onClick = { sharing = !sharing }) { Text(if (sharing) "收起分享" else "分享扩展") }
+                if (sharing) {
                 var key by remember(export.keyId) { mutableStateOf("") }
                 TextButton(onClick = { key = runCatching { ModuleHost.publicKey(export.keyId) }.getOrDefault("") }) { Text("显示分享用公钥") }
                 if (key.isNotEmpty()) androidx.compose.foundation.text.selection.SelectionContainer { Text(key) }
@@ -116,16 +119,17 @@ fun ModulesV2Section(gw: ModuleGateway = ModuleGateway.current) {
                     exportRef = export.ref
                     save.launch(export.ref.id + ModuleContainer.SUFFIX)
                 }) { Text("导出 .fdsmod · v" + export.ref.versionCode) }
+                }
             }
             if (row.status == ModuleGateway.Status.ENABLED && row.installed != null) {
                 var body by remember(snap.revision,row.id) { mutableStateOf("") }
                 var viewing by remember(snap.revision,row.id) { mutableStateOf(false) }
-                TextButton(onClick = { viewing = !viewing }) { Text(if(viewing) "收起" else "查看并选用资料") }
+                TextButton(onClick = { viewing = !viewing }) { Text(if(viewing) "收起" else "打开扩展") }
                 if (viewing) {
                     val names = row.installed.contents
                     var index by remember(snap.revision, row.id) { mutableIntStateOf(0) }
                     var expanded by remember { mutableStateOf(false) }
-                    if (names.isNotEmpty()) Box {
+                    if (names.size > 1) Box {
                         OutlinedButton(onClick = { expanded = true }) {
                             Text("${index+1}/${names.size} · " + names[index] + " ▾")
                         }
@@ -144,15 +148,19 @@ fun ModulesV2Section(gw: ModuleGateway = ModuleGateway.current) {
                             runCatching { ModuleHost.materialAt(row.installed.ref, index) }.getOrDefault("资料不可用")
                         }
                     }
-                    Text("长按选择需要的内容，再粘贴到对话。不会自动发送或执行。")
+                    if (body.startsWith(LineTool.HEADER + "\n") || body.startsWith(LineTool.HEADER + "\r\n")) {
+                        key(snap.revision, row.id, index, body) { LineToolPanel(body) }
+                    } else {
+                    Text("长按复制资料")
                     var page by remember(snap.revision,row.id,index) { mutableIntStateOf(0) }
                     val pages = remember(body) { body.chunked(3000) }
                     if (page in pages.indices) {
                         androidx.compose.foundation.text.selection.SelectionContainer { Text(pages[page]) }
-                        Row {
+                        if (pages.size > 1) Row {
                             TextButton(enabled=page>0,onClick={page--}) { Text("上一页") }
                             TextButton(enabled=page<pages.lastIndex,onClick={page++}) { Text("下一页") }
                         }
+                    }
                     }
                 }
             }
@@ -166,4 +174,26 @@ fun ModulesV2Section(gw: ModuleGateway = ModuleGateway.current) {
         }
     }
     if (msg.isNotEmpty()) Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun LineToolPanel(source: String) {
+    var input by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<String?>(null) }
+    var details by remember { mutableStateOf(false) }
+    Text("批处理工具 · 仅在本机处理下方输入")
+    TextButton(onClick = { details = !details }) { Text(if (details) "隐藏步骤" else "查看步骤") }
+    if (details) Text(source.take(2048))
+    OutlinedTextField(input, {
+        input = it
+        result = null
+    }, label = { Text("粘贴数据，每行一条") }, minLines = 3, maxLines = 6, isError = input.length > 16000)
+    if (input.length > 16000) Text("最多 16000 个字符")
+    Button(enabled = input.length in 1..16000, onClick = {
+        result = runCatching { LineTool.run(source, input) }.getOrElse { "无法运行：" + it.message }
+    }) { Text("运行") }
+    result?.let { output ->
+        Text("结果 · 长按复制")
+        androidx.compose.foundation.text.selection.SelectionContainer { Text(output.ifEmpty { "没有匹配项" }) }
+    }
 }

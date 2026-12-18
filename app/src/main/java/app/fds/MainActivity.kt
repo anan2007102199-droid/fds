@@ -808,26 +808,26 @@ fun HomeScreen(
                         // 1.9.50：和 GPT 商量后，统计块不再常驻首页（项目、输入筐收进「更多」）
                         // 1.9.152：极简输入框——发送键在框里右下角，快捷开头是一排小标签，专注台是小图标
                         val canRun = modelReady && goal.isNotBlank() && !aiRunning
-                        Box(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth()) {
                             OutlinedTextField(
                                 modifier = Modifier.fillMaxWidth(),
                                 value = goal,
                                 onValueChange = { goal = it },
-                                minLines = 3,
+                                minLines = 3, maxLines = 8,
                                 shape = RoundedCornerShape(22.dp),
                                 placeholder = { Text(if (aiRunning) "正在做上一件事…" else "想让 AI 做什么？") }
                             )
-                            androidx.compose.material3.FilledIconButton(
-                                onClick = { runAi() },
-                                enabled = canRun,
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 10.dp).size(44.dp)
-                            ) {
-                                Icon(androidx.compose.material.icons.Icons.Filled.PlayArrow, contentDescription = "执行", modifier = Modifier.size(22.dp))
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween) {
+                                TextButton(onClick = { tab = 11 }) { Text("专注台") }
+                                when {
+                                    aiRunning -> Text("任务进行中", style = MaterialTheme.typography.bodySmall)
+                                    !modelReady -> TextButton(onClick = { showModel = true }) { Text("先配置 AI") }
+                                    else -> androidx.compose.material3.Button(enabled = canRun, onClick = { runAi() }) {
+                                        Text("开始任务")
+                                    }
+                                }
                             }
-                            // 1.9.154：专注台收进输入框左下角，不再单独占一行
-                            Text("专注台 ›", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 14.dp)
-                                    .clip(RoundedCornerShape(999.dp)).clickable { tab = 11 }.padding(horizontal = 8.dp, vertical = 6.dp))
                         }
                     }
 
@@ -848,7 +848,7 @@ fun HomeScreen(
             if (needA11y) {
                 TextButton(onClick = {
                     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                }) { Text("① 无障碍服务（读屏、点击、截图都靠它）→ 去开启") }
+                }) { Text("开启无障碍服务 · 读屏与点击") }
             }
             if (needOverlay) {
                 TextButton(onClick = {
@@ -858,24 +858,24 @@ fun HomeScreen(
                             Uri.parse("package:" + context.packageName)
                         )
                     )
-                }) { Text("② 悬浮窗（悬浮球、确认弹窗）→ 去授予") }
+                }) { Text("允许悬浮窗 · 显示悬浮球和确认框") }
             }
             if (needWrite) {
                 TextButton(onClick = {
                     context.startActivity(
                         Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + context.packageName))
                     )
-                }) { Text("③ 修改系统设置（调亮度）→ 去授予") }
+                }) { Text("允许修改系统设置 · 调节亮度") }
             }
             if (needDnd) {
                 TextButton(onClick = {
                     context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-                }) { Text("④ 勿扰权限 → 去授予") }
+                }) { Text("设置勿扰权限") }
             }
             if (needNotif) {
                 TextButton(onClick = {
                     context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }) { Text("⑤ 通知使用权 → 去开启") }
+                }) { Text("设置通知使用权") }
             }
             Text(
                 "回到 FDS 后这里会自动刷新。如果刚更新过版本，截图识别提示不可用，把无障碍服务关掉再打开一次。",

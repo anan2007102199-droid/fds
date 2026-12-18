@@ -69,11 +69,12 @@ fun ModuleMakerWizard(onClose: () -> Unit, maker: ModuleMaker = ModuleMaker.curr
     var signed by remember { mutableStateOf<ModuleMaker.Signed?>(null) }
     var msg by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var toolTemplate by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf<ModuleMaker.Role?>(null) }
     var picking by remember { mutableStateOf(false) }
     fun close() { preview?.let { maker.discard(it.previewToken) }; onClose() }
 
-    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("做一个资料模块") },
+    AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("制作扩展") },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!maker.ready) {
                 Text("未启用。安全校验做好后，这里可以把你的资料、范例、风格要求做成模块，自己用或分享给别人。")
@@ -105,8 +106,9 @@ fun ModuleMakerWizard(onClose: () -> Unit, maker: ModuleMaker = ModuleMaker.curr
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (r in ModuleMaker.Role.values()) OutlinedButton(onClick = { adding = r }) { Text("+" + MakerLogic.role(r)) }
+                        for (r in ModuleMaker.Role.values()) OutlinedButton(onClick = { toolTemplate = false; adding = r }) { Text("+" + MakerLogic.role(r)) }
                     }
+                    TextButton(onClick = { toolTemplate = true; adding = ModuleMaker.Role.REFERENCE }) { Text("从批处理模板创建工具") }
                     TextButton(onClick = { picking = true }) { Text("从智能体的资料库/范例里挑") }
                     val pr = MakerLogic.problems(title, summary, sources)
                     if (pr.isNotEmpty() && (title.isNotEmpty() || sources.isNotEmpty()))
@@ -142,10 +144,10 @@ fun ModuleMakerWizard(onClose: () -> Unit, maker: ModuleMaker = ModuleMaker.curr
         })
 
     adding?.let { r ->
-        var text by remember(r) { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { adding = null }, title = { Text("添加" + MakerLogic.role(r)) },
+        var text by remember(r) { mutableStateOf(if (toolTemplate) LineTool.SAMPLE else "") }
+        AlertDialog(onDismissRequest = { adding = null }, title = { Text(if (toolTemplate) "编辑工具 · 每行一步" else "添加" + MakerLogic.role(r)) },
             text = { OutlinedTextField(text, { text = it }, minLines = 6, label = { Text(when (r) {
-                ModuleMaker.Role.REFERENCE -> "事实、知识、设定"
+                ModuleMaker.Role.REFERENCE -> if (toolTemplate) "去空格、去空行、去重、排序" else "事实、知识、设定"
                 ModuleMaker.Role.EXAMPLE -> "问题 + 理想的回答"
                 ModuleMaker.Role.PROMPT -> "风格和要求，短而具体"
             }) }) },

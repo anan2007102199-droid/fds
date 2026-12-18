@@ -22,12 +22,22 @@ internal fun LocalPluginCard() {
     var confirming by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var mb by remember { mutableStateOf(0L) }
-    var installed by remember { mutableStateOf(LocalLlm.installed(c)) }
+    fun current() = LocalLlm.installed(c) && runCatching {
+        c.packageManager.getPackageInfo(LocalLlm.PKG, 0).longVersionCode >= LocalPluginPackage.CODE
+    }.getOrDefault(false)
+    var installed by remember { mutableStateOf(current()) }
+    LaunchedEffect(installed, ready, confirming) {
+        if (installed && !confirming) {
+            ready?.delete()
+            ready = null
+            status = ""
+        }
+    }
     val view = androidx.compose.ui.platform.LocalView.current
     DisposableEffect(view) {
         val observer = view.viewTreeObserver
         val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { focus ->
-            if (focus) installed = LocalLlm.installed(c)
+            if (focus) installed = current()
         }
         observer.addOnWindowFocusChangeListener(listener)
         onDispose {
@@ -68,8 +78,8 @@ internal fun LocalPluginCard() {
         if (uri != null) prepare(uri)
     }
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("本地模型插件 · " + LocalPluginPackage.VERSION, style = MaterialTheme.typography.titleMedium)
-        Text(if (installed) "已安装同签名插件" else "可选组件 · ARM64 · 仅支持官方签名的 APK。模型权重请另行导入 GGUF。",
+        Text(if (installed) "本地推理 · 已安装" else "本地推理 · " + LocalPluginPackage.VERSION, style = MaterialTheme.typography.titleMedium)
+        Text(if (installed) "在智能体的 AI 设置中选择 GGUF 模型。" else "在手机上运行 GGUF 模型。仅支持官方 ARM64 插件。",
             style = MaterialTheme.typography.bodySmall)
         if (running != null) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (status.isNotBlank()) Text(status + if (running == null) "" else " · $mb MB",
@@ -77,6 +87,7 @@ internal fun LocalPluginCard() {
         val apk = ready
         when {
             running != null -> TextButton(onClick = { running?.cancel() }) { Text("取消") }
+            installed -> Unit
             apk != null -> {
                 Button(enabled = !confirming, onClick = {
                     confirming = true
@@ -89,8 +100,8 @@ internal fun LocalPluginCard() {
                         confirming = false
                         status = "无法启动系统安装，请检查安装权限"
                     }
-                }) { Text("确认安装") }
-                TextButton(enabled = !confirming, onClick = { apk.delete(); ready = null; status = "" }) { Text("清除安装包") }
+                }) { Text("安装本地推理插件") }
+                TextButton(enabled = !confirming, onClick = { apk.delete(); ready = null; status = "" }) { Text("删除已下载的 APK") }
             }
             else -> {
                 Button(onClick = { prepare(null) }, modifier = Modifier.fillMaxWidth()) { Text("下载官方插件") }
