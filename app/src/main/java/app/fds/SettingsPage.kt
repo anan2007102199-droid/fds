@@ -210,7 +210,9 @@ internal fun SettingsPage(
                 authOn -> "已开 · 安装更新、覆盖文件等要验证 · 点一下关闭"
                 else -> "已关 · 点确认即可 · 点一下打开"
             }) {
-            if (authOn) app.fds.update.SensitiveConfirm.request(context, "关闭敏感确认的身份验证",
+            // 没设锁屏时开关不可改：免得以后设了锁屏却还处在「关闭验证」
+            if (!app.fds.update.SensitiveAuth.secure(context)) authMsg = "这台手机没设锁屏，确认时点「确认」即可；设了锁屏后默认会要验证"
+            else if (authOn) app.fds.update.SensitiveConfirm.request(context, "关闭敏感确认的身份验证",
                 "关闭后，安装更新、覆盖手机文件等敏感操作只需在确认页点「确认」，不再验证指纹或锁屏。拿到你手机的人也能确认。",
                 { prefs.edit().putBoolean(app.fds.update.SensitiveAuth.KEY, false).commit(); "已关闭" },
                 { r -> authMsg = r; authOn = app.fds.update.SensitiveAuth.enabled(context) })

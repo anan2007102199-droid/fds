@@ -158,8 +158,17 @@ fun SmallModelRoom(id: String, onDone: () -> Unit) {
         if (uri != null) scope.launch {
             msg = try {
                 val text = withContext(Dispatchers.IO) {
-                    c.contentResolver.openInputStream(uri)?.use { it.readBytes().also { b -> check(b.size <= 20 shl 20) { "\u6587\u4ef6\u592a\u5927\uff08\u8d85\u8fc7 20MB\uff09" } } }
-                        ?.toString(Charsets.UTF_8) ?: error("\u8bfb\u4e0d\u4e86\u8fd9\u4e2a\u6587\u4ef6")
+                    // 边读边数，超过 20MB 立即停，不会先把大文件整个读进内存
+                    c.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf); if (n < 0) break
+                            out.write(buf, 0, n)
+                            check(out.size() <= 20 shl 20) { "\u6587\u4ef6\u592a\u5927\uff08\u8d85\u8fc7 20MB\uff09" }
+                        }
+                        out.toString("UTF-8")
+                    } ?: error("\u8bfb\u4e0d\u4e86\u8fd9\u4e2a\u6587\u4ef6")
                 }
                 val n = Breed.parse(text).size
                 if (n == 0) "\u6ca1\u8bc6\u522b\u5230\u804a\u5929\u8bb0\u5f55\u3002\u8981\u6c42\u4e00\u884c\u4e00\u6761\uff0c\u683c\u5f0f\u50cf\u300c\u540d\u5b57\uff1a\u5185\u5bb9\u300d\u3002"
@@ -201,13 +210,13 @@ fun SmallModelRoom(id: String, onDone: () -> Unit) {
             if (people.isNotEmpty()) {
                 Text("2. \u8ba9\u5b83\u5b66\u8c01\u8bf4\u8bdd", style = MaterialTheme.typography.titleSmall)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((who, n) in people.take(30)) FilterChip(who in learn, onClick = {
+                    for ((who, n) in people) FilterChip(who in learn, onClick = {
                         if (who in learn) learn.remove(who) else { learn.add(who); exclude.remove(who) }
                     }, label = { Text("$who \u00b7 $n") })
                 }
                 Text("\u4e0d\u8981\u7528\u8fd9\u4e9b\u4eba\u7684\u8bdd\uff08\u6ca1\u540c\u610f\u7684\u7fa4\u53cb\u53ef\u4ee5\u6392\u9664\uff09", style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((who, _) in people.take(30)) FilterChip(who in exclude, onClick = {
+                    for ((who, _) in people) FilterChip(who in exclude, onClick = {
                         if (who in exclude) exclude.remove(who) else { exclude.add(who); learn.remove(who) }
                     }, label = { Text(who) })
                 }
@@ -218,11 +227,11 @@ fun SmallModelRoom(id: String, onDone: () -> Unit) {
                 if (pairs.size < 50) Text("\u5bf9\u8bdd\u592a\u5c11\uff0c\u8bad\u7ec3\u51fa\u6765\u53ef\u80fd\u4e0d\u50cf\u3002\u591a\u5582\u4e00\u4e9b\u8bb0\u5f55\u6548\u679c\u66f4\u597d\u3002", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error)
                 Text("4. \u8bad\u7ec3", style = MaterialTheme.typography.titleSmall)
-                Text("\u5bfc\u51fa\u8bad\u7ec3\u5305\uff08\u6570\u636e + \u53ef\u968f\u610f\u4fee\u6539\u7684\u8bad\u7ec3\u811a\u672c\uff09\uff0c\u5728\u514d\u8d39\u7684 Kaggle \u663e\u5361\u4e0a\u8dd1\u3002\u4e00\u952e\u4e91\u7aef\u8bad\u7ec3\u4e0b\u4e00\u6b65\u63a5\u5165\u3002",
+                Text("\u5bfc\u51fa\u8bad\u7ec3\u5305\uff08\u6570\u636e + \u53ef\u968f\u610f\u4fee\u6539\u7684\u8bad\u7ec3\u811a\u672c\uff09\uff0c\u5728\u514d\u8d39\u7684 Kaggle \u663e\u5361\u4e0a\u8dd1\u3002\u8bad\u7ec3\u5305\u4f1a\u5b58\u5230\u516c\u5171\u7684\u300c\u4e0b\u8f7d/FDS\u300d\uff0c\u5176\u4ed6\u5e94\u7528\u4e5f\u53ef\u80fd\u770b\u5230\uff0c\u7528\u5b8c\u53ef\u4ee5\u5220\u6389\u3002\u4e00\u952e\u4e91\u7aef\u8bad\u7ec3\u4e0b\u4e00\u6b65\u63a5\u5165\u3002",
                     style = MaterialTheme.typography.bodySmall)
                 Button(enabled = pairs.isNotEmpty() && !busy, onClick = {
                     msg = try {
-                        val persona = PersonaStore(Characters.personaPrefs(c, id)).style
+                        val persona = Breed.redact(PersonaStore(Characters.personaPrefs(c, id)).style)
                         "\u5df2\u4fdd\u5b58\u5230 " + Breed.exportPack(c, name, Breed.jsonl(pairs, persona), Breed.trainScript(Breed.baseRepo(AgentModel.fileName(prov))))
                     } catch (e: Exception) { e.message ?: "\u4fdd\u5b58\u5931\u8d25" }
                 }) { Text("\u5bfc\u51fa\u8bad\u7ec3\u5305") }
