@@ -424,7 +424,7 @@ class RelayService : Service() {
         }
         if (raw.toolId == "task.begin") {
             if (!enabled()) return false to "请在完全控制下启用开发任务一次授权"
-            val plan = DevTask.parse(raw.args, epoch) ?: return false to "请指定仓库、push 布尔值和 workflows 数组"
+            val plan = DevTask.parse(raw.args, epoch) ?: return false to "参数不对：repo 写完整 owner/repo；push 写 true 或 false（不加引号）；workflows 写数组，最多 3 个 .yml 文件名；title 可省略，最多 48 字，只用文字、数字和空格 - _ . /；不要带其他字段"
             if (!checkout(plan.repo)) return false to "请先准备该仓库的 main 工作区"
             if (lease.task?.live(now(), epoch) == true) return false to "请先结束当前开发任务"
             progress("approval")
