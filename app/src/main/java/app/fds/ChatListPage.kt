@@ -13,6 +13,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -149,6 +150,8 @@ fun ChatListPage(busy: Boolean, onOpen: (String) -> Unit, onOpenGroup: (String) 
     if (creating) {
         var name by remember { mutableStateOf("") }
         var tpl by remember { mutableStateOf("blank") }
+        var persona by remember { mutableStateOf("") }
+        fun fill(x: AgentTemplates.T) = (x.style + "\n" + x.skill).trim()
         var model by remember { mutableStateOf<String?>(null) }
         var picking by remember { mutableStateOf(false) }
         val providers = remember(picking) { Providers.ALL.filter {
@@ -166,13 +169,30 @@ fun ChatListPage(busy: Boolean, onOpen: (String) -> Unit, onOpenGroup: (String) 
             picking = false
         } else AlertDialog(onDismissRequest = { creating = false }, title = { Text("新智能体") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(name, { name = it.take(30) }, label = { Text("名字") }, singleLine = true)
-                SetRow("AI 模型", display(model)) { picking = true }
-                Text("可下载本地小模型、导入 GGUF，或选择网页与 API。", style = MaterialTheme.typography.bodySmall)
-                Text("初始人设", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
-                for (x in AgentTemplates.ALL) Row(Modifier.fillMaxWidth().clickable { tpl = x.id }, verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(tpl == x.id, { tpl = x.id })
-                    Column { Text(x.name); Text(x.blurb, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                OutlinedTextField(name, { name = it.take(30) }, label = { Text("名字") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                // 最重要的是“用哪个 AI”：做成显眼的大按钮
+                androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).clickable { picking = true }) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("用哪个 AI", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(display(model), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text("云端钥匙、网页版、本地小模型都可以", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                        Text("换 ›", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                    }
+                }
+                Text("它是谁", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 14.dp))
+                OutlinedTextField(persona, { persona = it.take(2000); if (AgentTemplates.byId(tpl).let { t -> fill(t) != persona }) tpl = "blank" },
+                    placeholder = { Text("用自己的话写：它是谁、怎么说话、擅长什么。留空也行，以后慢慢教。") },
+                    minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth())
+                Text("不知道怎么写？点一个示范填进去再改：", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (x in AgentTemplates.ALL.filter { it.id != "blank" }) androidx.compose.material3.AssistChip(
+                        onClick = { tpl = x.id; persona = fill(x) }, label = { Text(x.name) })
                 }
             } },
             confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = {
@@ -181,8 +201,11 @@ fun ChatListPage(busy: Boolean, onOpen: (String) -> Unit, onOpenGroup: (String) 
                     Characters.setProvider(c, id, model)
                     val x = AgentTemplates.byId(tpl)
                     val ps = PersonaStore(Characters.personaPrefs(c, id))
-                    if (x.style.isNotEmpty()) ps.style = x.style
-                    ps.skill = x.skill; ps.tone = x.tone; ps.length = x.length; ps.initiative = x.initiative
+                    if (tpl != "blank" && fill(x) == persona.trim()) {
+                        // 原样用了示范：连同语气、长短、主动程度一起带上
+                        if (x.style.isNotEmpty()) ps.style = x.style
+                        ps.skill = x.skill; ps.tone = x.tone; ps.length = x.length; ps.initiative = x.initiative
+                    } else if (persona.isNotBlank()) ps.style = persona.trim()
                 }
                 creating = false; tick++
                 if (id != null) editing = id
