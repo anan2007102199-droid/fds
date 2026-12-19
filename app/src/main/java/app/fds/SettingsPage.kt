@@ -200,7 +200,22 @@ internal fun SettingsPage(
         Entry(I.Lock, "控制权限", "完全控制、应用黑白名单、文件访问") { onOpen("toolbox") },
         Entry(I.Build, "插件与扩展", remember(showMods) { if (app.fds.local.LocalLlm.installed(context)) "本地推理已安装 · 导入或制作扩展" else "本地推理未安装 · 导入或制作扩展" }) { showMods = true }
     ), "AI 在这台手机上能做什么")
+    var authOn by remember { mutableStateOf(app.fds.update.SensitiveAuth.enabled(context)) }
+    var authMsg by remember { mutableStateOf("") }
     collectSection("隐私与安全", listOf(
+        Entry(I.Lock, "敏感确认用指纹或锁屏",
+            when {
+                authMsg.isNotBlank() -> authMsg
+                !app.fds.update.SensitiveAuth.secure(context) -> "这台手机没设锁屏 · 点确认即可"
+                authOn -> "已开 · 安装更新、覆盖文件等要验证 · 点一下关闭"
+                else -> "已关 · 点确认即可 · 点一下打开"
+            }) {
+            if (authOn) app.fds.update.SensitiveConfirm.request(context, "关闭敏感确认的身份验证",
+                "关闭后，安装更新、覆盖手机文件等敏感操作只需在确认页点「确认」，不再验证指纹或锁屏。拿到你手机的人也能确认。",
+                { prefs.edit().putBoolean(app.fds.update.SensitiveAuth.KEY, false).commit(); "已关闭" },
+                { r -> authMsg = r; authOn = app.fds.update.SensitiveAuth.enabled(context) })
+            else { prefs.edit().putBoolean(app.fds.update.SensitiveAuth.KEY, true).apply(); authOn = true; authMsg = "" }
+        },
         Entry(I.Lock, "隐私", "敏感词、聊天走云端还是本地") { showPrivacy = true },
         Entry(I.Lock, "本地安全控制中心（实验）", "设备身份、实验授权与紧急停止") {
             context.startActivity(android.content.Intent(context, app.fds.relay.LocalSecurityActivity::class.java))

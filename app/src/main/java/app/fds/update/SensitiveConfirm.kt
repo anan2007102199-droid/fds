@@ -25,6 +25,14 @@ import android.widget.TextView
  * 从发起到 Activity 销毁，阻断 FDS 自动输入。系统身份验证仍为执行条件。
  * 没有设置锁屏的手机会拒绝。请求只在本进程内存，2 分钟过期，用一次即作废。
  */
+/** 敏感确认要不要系统身份验证：没设锁屏的手机不需要；设了的默认需要，用户可以关（关它本身要验证一次）。 */
+object SensitiveAuth {
+    const val KEY = "sensitive_auth"
+    fun secure(c: Context) = c.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+    fun enabled(c: Context) = c.getSharedPreferences("fds_prefs", Context.MODE_PRIVATE).getBoolean(KEY, true)
+    fun needed(c: Context) = secure(c) && enabled(c)
+}
+
 object SensitiveConfirm {
     fun request(c: Context, title: String, body: String, action: () -> String, onResult: (String) -> Unit) {
         PendingConfirmation.request(c, title, body, action, onResult)
@@ -117,8 +125,11 @@ class SensitiveConfirmActivity : Activity() {
         body.addView(TextView(this).apply { text = r.title; textSize = 20f })
         body.addView(TextView(this).apply { text = r.body; textSize = 16f; setPadding(0, pad / 2, 0, pad / 2) })
         body.addView(Button(this).apply { text = "取消"; filterTouchesWhenObscured = true; setOnClickListener { done("已取消") } })
-        val button = if (Build.VERSION.SDK_INT >= 30) "确认（需要验证生物识别或锁屏凭据）"
-            else "确认（Android 10 需要硬件支持的强生物识别）"
+        val button = when {
+            !SensitiveAuth.needed(this) -> "确认"
+            Build.VERSION.SDK_INT >= 30 -> "确认（需要验证生物识别或锁屏凭据）"
+            else -> "确认（Android 10 需要硬件支持的强生物识别）"
+        }
         body.addView(Button(this).apply { text = button; filterTouchesWhenObscured = true; setOnClickListener { authenticate(r) } })
         setContentView(ScrollView(this).apply { addView(body) })
     }
@@ -132,8 +143,8 @@ class SensitiveConfirmActivity : Activity() {
     private fun authenticate(r: PendingConfirmation.Page) {
         if (finished || cancel != null || isFinishing || isDestroyed) return
         val attempt = r.window.begin() ?: run { done("这次确认已过期，未执行"); return }
-        val kg = getSystemService(KeyguardManager::class.java)
-        if (kg == null || !kg.isDeviceSecure) { done("手机没有设置锁屏，不能做这个确认。请先在系统设置里设置锁屏密码"); return }
+        // 手机没设锁屏，或用户关掉了「敏感确认用身份验证」：本页点确认即执行（仍是防遮挡、防自动点击的独立页面）
+        if (!SensitiveAuth.needed(this)) { complete(attempt); return }
         val c = CancellationSignal().also { cancel = it }
         try {
             if (Build.VERSION.SDK_INT >= 30) {
