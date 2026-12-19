@@ -64,6 +64,8 @@ fun ChatListPage(busy: Boolean, onOpen: (String) -> Unit, onOpenGroup: (String) 
     var creating by remember { mutableStateOf(false) }
     var plusMenu by remember { mutableStateOf(false) }
     var newGroup by remember { mutableStateOf(false) }
+    var breeding by remember { mutableStateOf(false) }
+    var room by remember { mutableStateOf<String?>(null) }
     val groups = remember(tick) { Groups.all(c) }
     var groupMenu by remember { mutableStateOf<String?>(null) }
     val pickGroup = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -76,7 +78,7 @@ fun ChatListPage(busy: Boolean, onOpen: (String) -> Unit, onOpenGroup: (String) 
             val last = try { store?.view()?.lastOrNull() } catch (e: Throwable) { null }
             val p = Characters.providerOf(c, id)
             ChatList.Row(id, Characters.nameOf(c, id), ChatList.preview(last?.answer), last?.timeMs,
-                when { p == null -> ""; AgentModel.local(p) -> "本地 · " + (AgentModel.fileName(p) ?: "需重选"); p == "web" -> "网页版"; p.startsWith("web:") -> WebBrains.name(c, p.removePrefix("web:")) + " 网页版"; else -> Providers.byId(p).name.substringBefore("（") })
+                when { p == null -> ""; Breed.isSmall(c, id) -> "小模型 · 第 " + Breed.version(c, id) + " 版"; AgentModel.local(p) -> "本地 · " + (AgentModel.fileName(p) ?: "需重选"); p == "web" -> "网页版"; p.startsWith("web:") -> WebBrains.name(c, p.removePrefix("web:")) + " 网页版"; else -> Providers.byId(p).name.substringBefore("（") })
         })
     }
     Column(Modifier.fillMaxSize()) {
@@ -86,6 +88,7 @@ fun ChatListPage(busy: Boolean, onOpen: (String) -> Unit, onOpenGroup: (String) 
                 IconButton(onClick = { plusMenu = true }) { Text("＋", style = MaterialTheme.typography.headlineSmall) }
                 DropdownMenu(plusMenu, { plusMenu = false }) {
                     DropdownMenuItem(text = { Text("新智能体") }, onClick = { plusMenu = false; creating = true })
+                    DropdownMenuItem(text = { Text("养一个小模型") }, onClick = { plusMenu = false; breeding = true })
                     DropdownMenuItem(text = { Text("新群聊") }, onClick = { plusMenu = false; newGroup = true })
                 }
             }
@@ -241,6 +244,42 @@ fun ChatListPage(busy: Boolean, onOpen: (String) -> Unit, onOpenGroup: (String) 
             confirmButton = { TextButton(onClick = { groupMenu = null }) { Text("关闭") } })
     }
     editing?.let { id -> PopPanel(visible = true, onDismiss = { editing = null; tick++ }) { AgentSettings(id) { editing = null; tick++ } } }
+    room?.let { id -> SmallModelRoom(id) { room = null; tick++ } }
+    if (breeding) {
+        var bname by remember { mutableStateOf("") }
+        var base by remember { mutableStateOf<String?>(null) }
+        var pickingBase by remember { mutableStateOf(false) }
+        var warn by remember { mutableStateOf("") }
+        if (pickingBase) AgentModelPicker(base, emptyList(), { v -> AgentModel.fileName(v) ?: "选一个本地模型" }, { pickingBase = false }) { v ->
+            pickingBase = false
+            if (AgentModel.local(v)) { base = v; warn = "" } else warn = "小模型只能用手机上的本地模型（千问 0.5B / 1.5B 等）"
+        } else AlertDialog(onDismissRequest = { breeding = false }, title = { Text("养一个小模型") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("它是你自己养的一个独立的“人”：用手机上的小模型聊天，喂语料、训练，一版版长大。不求有用，好玩就行。",
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(bname, { bname = it.take(30) }, label = { Text("名字") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth().clickable { pickingBase = true }) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text("底座模型", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(AgentModel.fileName(base) ?: "点这里选择或下载", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text("千问 0.5B 约 0.5GB，1.5B 约 1.1GB；也可以导入自己的 GGUF", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
+                if (warn.isNotBlank()) Text(warn, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            } },
+            confirmButton = { TextButton(enabled = bname.isNotBlank() && base != null, onClick = {
+                val id = Characters.create(c, prefs, bname, false)
+                if (id != null) {
+                    Characters.setProvider(c, id, base)
+                    Breed.markSmall(c, id)
+                    PersonaStore(Characters.personaPrefs(c, id)).style = "你叫" + bname.trim() + "。"
+                }
+                breeding = false; tick++
+                if (id != null) room = id
+            }) { Text("创建并进入培养室") } },
+            dismissButton = { TextButton(onClick = { breeding = false }) { Text("取消") } })
+    }
 }
 
 @Composable
@@ -313,6 +352,10 @@ fun AgentSettings(id: String, onDone: () -> Unit) {
         HorizontalDivider(Modifier.padding(vertical = 6.dp))
         SetRow("头像", if (AgentAvatars.version.intValue >= 0 && AgentAvatars.has(c, id)) "自己的图片" else "默认") { sheet = "avatar" }
         SetRow("名字", name) { sheet = "name" }
+        if (Breed.isSmall(c, id)) {
+            SetRow("培养室", "喂语料、训练、换新版本 · 第 " + Breed.version(c, id) + " 版") { sheet = "room" }
+            if (sheet == "room") SmallModelRoom(id) { sheet = ""; prov = Characters.providerOf(c, id) }
+        }
         SetRow("AI 模型", provName(prov)) { sheet = "ai" }
         val learningModel = if (AgentModel.local(prov)) AgentModel.fileName(prov) else null
         if (learningModel != null) {
