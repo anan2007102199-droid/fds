@@ -180,6 +180,9 @@ class MainActivity : ComponentActivity() {
         if (prefs.getBoolean("ball", false) && overlayGranted) {
             startForegroundService(Intent(this, FloatingBallService::class.java))
         }
+        // 外部 AI 连接开关开着就自动连上：以前必须点进「外部 AI 连接」页才会启动，被系统杀掉后也不会回来
+        if (prefs.getBoolean(app.fds.relay.RelayService.KEY_ON, false) && app.fds.relay.RelayService.status == "没开")
+            try { app.fds.relay.RelayService.start(this) } catch (e: Exception) { }
     }
 }
 
