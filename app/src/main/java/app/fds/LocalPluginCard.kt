@@ -78,8 +78,17 @@ internal fun LocalPluginCard() {
         if (uri != null) prepare(uri)
     }
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(if (installed) "本地推理 · 已安装" else "本地推理 · " + LocalPluginPackage.VERSION, style = MaterialTheme.typography.titleMedium)
-        Text(if (installed) "在智能体的 AI 设置中选择 GGUF 模型。" else "在手机上运行 GGUF 模型。仅支持官方 ARM64 插件。",
+        // 只显示一种状态，以手机上实际装的包为准
+        val old = !installed && LocalLlm.installed(c)
+        val state = when {
+            installed -> "已安装 " + LocalPluginPackage.VERSION
+            running != null -> "下载中"
+            ready != null -> "已下载，待安装"
+            old -> "有更新 · " + LocalPluginPackage.VERSION
+            else -> "未安装"
+        }
+        Text("本地推理 · $state", style = MaterialTheme.typography.titleMedium)
+        Text(if (installed) "在智能体的 AI 设置里选一个 GGUF 模型即可使用。" else "让智能体在手机上离线运行 GGUF 模型，仅支持官方 ARM64 插件。",
             style = MaterialTheme.typography.bodySmall)
         if (running != null) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (status.isNotBlank()) Text(status + if (running == null) "" else " · $mb MB",
@@ -100,11 +109,11 @@ internal fun LocalPluginCard() {
                         confirming = false
                         status = "无法启动系统安装，请检查安装权限"
                     }
-                }) { Text("安装本地推理插件") }
-                TextButton(enabled = !confirming, onClick = { apk.delete(); ready = null; status = "" }) { Text("删除已下载的 APK") }
+                }) { Text(if (old) "安装更新" else "安装") }
+                TextButton(enabled = !confirming, onClick = { apk.delete(); ready = null; status = "" }) { Text("不装了，删掉安装包") }
             }
             else -> {
-                Button(onClick = { prepare(null) }, modifier = Modifier.fillMaxWidth()) { Text("下载官方插件") }
+                Button(onClick = { prepare(null) }, modifier = Modifier.fillMaxWidth()) { Text(if (old) "下载更新" else "下载官方插件") }
                 OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("导入本地插件 APK") }
             }
         }

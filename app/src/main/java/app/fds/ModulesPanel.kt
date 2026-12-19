@@ -34,7 +34,7 @@ object ModuleCatalogView {
 @Composable
 fun ModulesPanel() {
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("插件与工具", style = MaterialTheme.typography.titleLarge)
+        Text("插件与扩展", style = MaterialTheme.typography.titleLarge)
         LocalPluginCard()
         app.fds.modules.ModulesV2Section()
         var makeOpen by remember { mutableStateOf(false) }

@@ -196,8 +196,8 @@ internal fun SettingsPage(
     ), "让 AI 做出能留下来的东西")
     collectSection("手机控制", listOf(
         Entry(I.Lock, "高级权限", "Shizuku / Root") { onOpen("shizuku") },
-        Entry(I.Lock, "控制权限与工具箱", "完全控制、应用黑白名单、文件访问") { onOpen("toolbox") },
-        Entry(I.Build, "插件与工具", "本地推理、GGUF、社区模块与 .fdsmod") { showMods = true }
+        Entry(I.Lock, "控制权限", "完全控制、应用黑白名单、文件访问") { onOpen("toolbox") },
+        Entry(I.Build, "插件与扩展", remember(showMods) { if (app.fds.local.LocalLlm.installed(context)) "本地推理已安装 · 导入或制作扩展" else "本地推理未安装 · 导入或制作扩展" }) { showMods = true }
     ), "AI 在这台手机上能做什么")
     collectSection("隐私与安全", listOf(
         Entry(I.Lock, "隐私", "敏感词、聊天走云端还是本地") { showPrivacy = true },
@@ -239,7 +239,7 @@ internal fun SettingsPage(
     if (term.isNotEmpty()) {
         for ((title, items) in sections) EntryGroup(title, items)
     } else {
-        val favorites = listOf("AI 模型与接入", "插件与工具", "我的文件", "控制权限与工具箱")
+        val favorites = listOf("AI 模型与接入", "插件与扩展", "我的文件", "控制权限")
         val all = sections.flatMap { it.second }
         EntryGroup("常用", favorites.mapNotNull { name -> all.firstOrNull { it.title == name } })
         FdsCard {
