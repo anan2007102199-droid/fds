@@ -104,9 +104,10 @@ internal fun SettingsPage(
     val prefs = remember { context.getSharedPreferences("fds_prefs", Context.MODE_PRIVATE) }
     var showBench by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
-    // 右上角小齿轮：进「设置」（以前叫工具箱，名字有歧义也难找）
-    PageHeader("我的", "模型、文件与设置", "idle") {
-        androidx.compose.material3.FilledTonalIconButton(onClick = { onOpen("toolbox") }, modifier = Modifier.size(48.dp)) {
+    // 右上角齿轮：展开全部设置；平时只显示常用四项
+    var showAll by remember { mutableStateOf(false) }
+    PageHeader("我的", if (showAll) "全部设置" else "模型、文件与设置", "idle") {
+        androidx.compose.material3.FilledTonalIconButton(onClick = { showAll = !showAll }, modifier = Modifier.size(48.dp)) {
             androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Settings, contentDescription = "设置")
         }
     }
@@ -242,7 +243,8 @@ internal fun SettingsPage(
         val favorites = listOf("AI 模型与接入", "插件与扩展", "我的文件", "控制权限")
         val all = sections.flatMap { it.second }
         EntryGroup("常用", favorites.mapNotNull { name -> all.firstOrNull { it.title == name } })
-        FdsCard {
+        if (!showAll) TextButton(onClick = { showAll = true }) { Text("全部设置 ›") }
+        if (showAll) FdsCard {
             for ((title, items) in sections) {
                 val rest = items.filterNot { it.title in favorites }
                 if (rest.isEmpty()) continue
@@ -285,7 +287,7 @@ internal fun SettingsPage(
         TextButton(onClick = { onOpen("notes") }) { Text("更新公告（看每个版本改了什么）") }
     }
     var more by remember { mutableStateOf(false) }
-    if (term.isEmpty()) TextButton(onClick = { more = !more }) { Text(if (more) "收起设置" else "外观、悬浮球与更多设置") }
+    if (term.isEmpty() && showAll) TextButton(onClick = { more = !more }) { Text(if (more) "收起设置" else "外观、悬浮球与更多设置") }
     if (term.isEmpty() && !more) return
     if (look) LookPicker()
     if (common) FdsCard {
