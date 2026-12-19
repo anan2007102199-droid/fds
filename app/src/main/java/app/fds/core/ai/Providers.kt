@@ -55,6 +55,33 @@ object Providers {
         else -> null
     }
 
+    /** 常用模型（模型名 to 说明），点一下就能选，不用手填。服务商改名时可用「读取全部模型」或手填。 */
+    fun suggested(id: String): List<Pair<String, String>> = when (id) {
+        "deepseek" -> listOf("deepseek-flash" to "快、便宜", "deepseek-chat" to "通用", "deepseek-reasoner" to "会深度思考，更慢")
+        "zhipu" -> listOf("glm-4.7-flash" to "免费")
+        "siliconflow" -> listOf("Qwen/Qwen2.5-7B-Instruct" to "免费")
+        else -> byId(id).defaultModel.takeIf { it.isNotBlank() }?.let { listOf(it to "默认") } ?: emptyList()
+    }
+
+    /** 从服务商读取全部模型名（OpenAI 格式的 GET /models）。在后台线程调用；失败抛异常。 */
+    fun fetchModels(p: Provider, key: String): List<String> {
+        require(p.openAiStyle && p.url.isNotBlank()) { "这家不支持自动读取，请从常用里选或手填" }
+        val base = p.url.removeSuffix("/chat/completions")
+        val c = java.net.URL("$base/models").openConnection() as java.net.HttpURLConnection
+        try {
+            c.connectTimeout = 10_000; c.readTimeout = 15_000
+            c.setRequestProperty("Authorization", "Bearer $key")
+            check(c.responseCode == 200) { "服务商返回 " + c.responseCode + "，请从常用里选或手填" }
+            val body = c.inputStream.bufferedReader().use { it.readText() }
+            val data = kotlinx.serialization.json.Json.parseToJsonElement(body)
+                .let { (it as? kotlinx.serialization.json.JsonObject)?.get("data") as? kotlinx.serialization.json.JsonArray }
+                ?: error("看不懂服务商的回复，请从常用里选或手填")
+            return data.mapNotNull { e ->
+                ((e as? kotlinx.serialization.json.JsonObject)?.get("id") as? kotlinx.serialization.json.JsonPrimitive)?.content
+            }.distinct().sorted()
+        } finally { c.disconnect() }
+    }
+
     fun byId(id: String?): Provider = ALL.firstOrNull { it.id == id } ?: ALL[0]
 
     /** The key slot. DeepSeek keeps the original slot so keys saved by earlier versions still work. */

@@ -151,8 +151,42 @@ fun ModelScreen(core: FdsCore, onBack: () -> Unit) {
                 androidx.compose.animation.AnimatedVisibility(editing == p.id) {
                     Column(Modifier.padding(start = 70.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         var m by remember(p.id) { mutableStateOf(model) }
-                        OutlinedTextField(m, { m = it; prefs.edit().putString(modelPrefOf(p.id), it.trim()).apply() },
-                            label = { Text("模型名") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        fun pickModel(v: String) { m = v; prefs.edit().putString(modelPrefOf(p.id), v.trim()).apply() }
+                        // 点一下就能选模型：常用的 + 从服务商读到的全部；不用用户知道模型名
+                        var fetched by remember(p.id) { mutableStateOf<List<String>>(emptyList()) }
+                        var fetchMsg by remember(p.id) { mutableStateOf("") }
+                        val labels = Providers.suggested(p.id).toMap()
+                        val options = (Providers.suggested(p.id).map { it.first } + fetched).distinct()
+                        Text("选一个模型", style = MaterialTheme.typography.labelLarge)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (o in options.take(40)) {
+                                val on = o == m.trim()
+                                Surface(shape = RoundedCornerShape(10.dp),
+                                    color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.fillMaxWidth().clickable { pickModel(o) }) {
+                                    Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                        Text(o, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                                            color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+                                        labels[o]?.let { Text(it, style = MaterialTheme.typography.labelMedium,
+                                            color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary) }
+                                    }
+                                }
+                            }
+                        }
+                        if (p.openAiStyle) TextButton(onClick = {
+                            fetchMsg = "正在读取…"
+                            val ui = Handler(Looper.getMainLooper())
+                            Thread {
+                                val r = runCatching { Providers.fetchModels(p, core.keyVault.load(Providers.slot(p.id)) ?: error("没有钥匙")) }
+                                ui.post {
+                                    r.onSuccess { fetched = it; fetchMsg = "读到 " + it.size + " 个模型" + if (it.size > 40) "，只显示前 40 个，其余可手填" else "" }
+                                        .onFailure { fetchMsg = it.message ?: "读取失败，请手填" }
+                                }
+                            }.start()
+                        }) { Text("从服务商读取全部模型") }
+                        if (fetchMsg.isNotBlank()) Text(fetchMsg, style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(m, { pickModel(it) },
+                            label = { Text("或手动填写模型名") }, singleLine = false, maxLines = 2, modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (!isMain || source != "cloud") Button(onClick = {
                                 prefs.edit().putString("provider", p.id).putString("ai_source", "cloud").apply()
