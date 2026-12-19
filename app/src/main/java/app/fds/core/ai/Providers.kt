@@ -65,20 +65,35 @@ object Providers {
 
     /** 从服务商读取全部模型名（OpenAI 格式的 GET /models）。在后台线程调用；失败抛异常。 */
     fun fetchModels(p: Provider, key: String): List<String> {
-        require(p.openAiStyle && p.url.isNotBlank()) { "这家不支持自动读取，请从常用里选或手填" }
+        // 只向内置的官方 https 地址发钥匙（自定义接口不走这里），不跟重定向，限制回复大小
+        require(p.openAiStyle && p.id != CUSTOM && ALL.any { it.id == p.id && it.url == p.url } && p.url.startsWith("https://")) {
+            "这家不支持自动读取，请从常用里选或手填" }
         val base = p.url.removeSuffix("/chat/completions")
-        val c = java.net.URL("$base/models").openConnection() as java.net.HttpURLConnection
+        val url = java.net.URL("$base/models")
+        val c = url.openConnection() as java.net.HttpURLConnection
         try {
+            c.instanceFollowRedirects = false
             c.connectTimeout = 10_000; c.readTimeout = 15_000
             c.setRequestProperty("Authorization", "Bearer $key")
             check(c.responseCode == 200) { "服务商返回 " + c.responseCode + "，请从常用里选或手填" }
-            val body = c.inputStream.bufferedReader().use { it.readText() }
+            val limit = 2 * 1024 * 1024
+            val bytes = c.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buf); if (n < 0) break
+                    out.write(buf, 0, n)
+                    check(out.size() <= limit) { "服务商回复太大，请从常用里选或手填" }
+                }
+                out.toByteArray()
+            }
+            val body = String(bytes, Charsets.UTF_8)
             val data = kotlinx.serialization.json.Json.parseToJsonElement(body)
                 .let { (it as? kotlinx.serialization.json.JsonObject)?.get("data") as? kotlinx.serialization.json.JsonArray }
                 ?: error("看不懂服务商的回复，请从常用里选或手填")
             return data.mapNotNull { e ->
                 ((e as? kotlinx.serialization.json.JsonObject)?.get("id") as? kotlinx.serialization.json.JsonPrimitive)?.content
-            }.distinct().sorted()
+            }.filter { it.length in 1..120 && it.none { ch -> ch.isISOControl() } }.distinct().sorted().take(500)
         } finally { c.disconnect() }
     }
 
